@@ -535,6 +535,8 @@ async function call(role: string, model: string, systemPrompt: string, prompt: s
         // Use the CLI's own login even when launched from inside another Claude session
         env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CLAUDE|ANTHROPIC)/.test(key))),
         maxTurns: 15,
+        // No session is ever resumed, and the run's own record lives in data/: keep the SDK's transcripts out of ~/.claude/projects
+        persistSession: false,
         abortController,
         ...(realm && { mcpServers: { realm: realm.server }, allowedTools: realm.served.map((name) => `mcp__realm__${name}`) }),
       },
