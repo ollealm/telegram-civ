@@ -3,7 +3,7 @@
 
 import { advisorReport, advisorUrgent, governPass, heraldNewspaper, type Dispatch } from "./agents.ts";
 import { host, type RoundResult } from "./host.ts";
-import { persist, remember, state, type Seat } from "./store.ts";
+import { eraRank, persist, remember, state, type Seat } from "./store.ts";
 
 const TURNS_PER_ROUND = Number(process.env.TURNS_PER_ROUND ?? 12);
 const EARLY_ROUND_TURNS = Number(process.env.EARLY_ROUND_TURNS ?? 24);
@@ -21,8 +21,6 @@ const audienceRead = (seats: Seat[], turn: number, ageTurns: number) => {
 /** Later in the game an age is shorter: more happens in a turn, and the ruler should be asked more often. LATE_AGES="Industrial:8,Information:4" -
  *  once any realm has reached an age named here, every age after it has that many turns, for the rest of the game */
 const LATE_AGES = (process.env.LATE_AGES ?? "").split(",").map((entry) => entry.trim().split(":")).map(([era, turns]) => ({ era, turns: Number(turns) })).filter((entry) => entry.era && Number.isFinite(entry.turns) && entry.turns > 0); // empty: every age after the first is TURNS_PER_ROUND
-const ERAS = ["Ancient", "Classical", "Medieval", "Renaissance", "Industrial", "Modern", "Atomic", "Information", "Future"];
-const eraRank = (era?: string) => ERAS.findIndex((name) => era?.startsWith(name));
 export const roundLength = (turn: number) => (turn < EARLY_GAME_UNTIL_TURN ? EARLY_ROUND_TURNS : state.lateRound ?? (state.lateGame ? 8 : TURNS_PER_ROUND));
 /** Looked at when an age begins: the furthest realm's age sets the length of every age after it, and it never lengthens again */
 export const noteLateGame = (majorCivs: { alive: boolean; era?: string }[]) => {

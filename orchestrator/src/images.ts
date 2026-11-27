@@ -28,8 +28,11 @@ export const onImageLog = (sink: ImageLog) => (log = sink);
 export type Reference = { name: string; png: Buffer };
 /** What the painter is given for a picture a writer described: the description, then the year and the general guardrail. The medium is the writer's,
  *  chosen from what the people's age allows - the code no longer appends one (picture guide A, 2026-11-02) */
-export const picturePrompt = (picture: { description: string; year: string }, shown: string[] = []) =>
-  `${picture.description}\n\n${shown.length ? `${shownLine(picture.description, shown)}\n\n` : ""}The year is ${picture.year}. No text or lettering. No real people.`;
+export const picturePrompt = (picture: { description: string; year: string }, shown: string[] = [], earlier?: { name: string; year: string }) =>
+  `${picture.description}\n\n${shown.length ? `${shownLine(picture.description, shown)}\n\n` : ""}${earlier ? `${earlierLine(earlier)}\n\n` : ""}The year is ${picture.year}. No text or lettering. No real people.`;
+/** A city painted again: its last postcard goes along with this line, as tested (place-postcards research, 2026-11-09) */
+const earlierLine = (earlier: { name: string; year: string }) =>
+  `The attached picture ${earlier.name} shows this same city as it was pictured in ${earlier.year}. Keep how the land lies and where its old works stand; everything built since, the people and the medium belong to this picture's own year.`;
 
 /** A place picture's attached wonders (picture guide N): their look from the pictures, the style from this description's medium - its words up to the
  *  first full stop or colon, first letter lowercased */
@@ -364,6 +367,28 @@ export const wonderPicture = (wonder: string): Buffer | null => (existsSync(join
 export const wonderReferences = (wonders: string[]) => {
   const kept = wonders.flatMap((wonder) => { const png = wonderPicture(wonder); return png ? [{ wonder, png }] : []; });
   return { shown: kept.map((each) => each.wonder), references: kept.map(({ wonder, png }): Reference => ({ name: wonderFile(wonder), png })) };
+};
+
+/** Each city's last postcard, kept beside the wonders (place-postcards, 2026-11-27): it goes to the painter when the city is painted again */
+const POSTCARDS = join(PORTRAITS, "..", "postcards");
+const postcardFile = (city: string) => `earlier-${city.replace(/[^A-Za-z0-9-]+/g, "-")}.png`;
+export function keepPostcard(city: string, png: Buffer) {
+  mkdirSync(POSTCARDS, { recursive: true });
+  writeFileSync(join(POSTCARDS, postcardFile(city)), png);
+}
+export const postcardPicture = (city: string): Buffer | null => (existsSync(join(POSTCARDS, postcardFile(city))) ? readFileSync(join(POSTCARDS, postcardFile(city))) : null);
+/** A new world keeps none of the last one's postcards */
+export const forgetPostcards = () => rmSync(POSTCARDS, { recursive: true, force: true });
+/** At most this many pictures go to the painter with a postcard: past it Codex returned no image (the direct test, 2026-11-27) */
+export const PLACE_ATTACHMENTS = 5;
+/** A postcard's attachments, PLACE_ATTACHMENTS in all: the city's last postcard first (earlierYear: the year it shows), then the kept pictures of the wonders
+ *  in the order given - the order the description names them */
+export const placeReferences = (city: string, wonders: string[], earlierYear?: string) => {
+  const png = earlierYear ? postcardPicture(city) : null;
+  const earlier = png ? { name: postcardFile(city), year: earlierYear! } : undefined;
+  const room = PLACE_ATTACHMENTS - (earlier ? 1 : 0);
+  const kept = wonderReferences(wonders);
+  return { shown: kept.shown.slice(0, room), references: [...(earlier ? [{ name: earlier.name, png: png! }] : []), ...kept.references.slice(0, room)], earlier };
 };
 
 /** The portrait as Telegram wants a profile photo: a JPEG, by way of the system's own converter */

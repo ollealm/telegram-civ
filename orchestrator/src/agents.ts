@@ -9,7 +9,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import { host, type AgeSummary, type HostSchema, type PublicEvent, type RoundResult, type Orders } from "./host.ts";
 import { codexTokens, priceSdkCall, priceUsd, sdkTokens, type SdkUsage, type Tokens } from "./prices.ts";
-import { addUsage, captioned, headed, oneLine, persist, recentPictures, state, type Picture as PictureRecord, type Seat } from "./store.ts";
+import { addUsage, captioned, headed, oneLine, persist, recentPictures, state, worldEra, type Picture as PictureRecord, type Seat } from "./store.ts";
 import { endLookIn, noteRefusals, refusalsForPrompt } from "./refusals.ts";
 import { runCodex, serveRealm, type CodexReply } from "./codex.ts";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -981,7 +981,7 @@ How the great powers are accounted against one another is told when something no
 The realms are known by their peoples - "the ruler of Denmark" - and that is how you mostly name them. The names of those who rule are below: a name may stand once in a chapter where the person is the story, never as a habit.
 Report only the events listed - these are things the whole world could witness. An army on the march, a battle, a company lost in the field, a city that fell and a ship on a far sea are witnessed too: "What the armies and ships did" below is the world's account of them, and a chapter with a war in it tells where the host went and where it fought, not only that war was declared. A wandering company seen far from home is colour, at most once in a chapter and only where it tells something - the first word of an unknown shore, armour of another century among the rice fields; the rest of those sightings are yours to leave out. Never speculate about any realm's plans, treasury, research or the armies nobody saw.
 You may allow yourself one touch that no record holds - the weather on a day, a face in a crowd, what the old men said - so long as it bends no fact: which realms, who fought whom, what rose and fell and to whom, and the years stay as they were, for the rulers learn their world from this page. ${TELEGRAM_STYLE}
-With the chapter go one or two images: pictures for it. The first is a scene from its chief event; add a second only if the chapter holds another event of a different kind that is worth seeing - never two pictures of one event. Every completed wonder gets its own picture from the court painter, and so does each people's entry into a new age, so leave both out of yours; in an age of nothing but wonders, paint a moment of ordinary life in the foremost realm. ${PICTURE_CRAFT} Only public events. ${CAPTION_CRAFT}`,
+With the chapter go one or two images: pictures for it. The first is a scene from its chief event; add a second only if the chapter holds another event of a different kind that is worth seeing - never two pictures of one event. Every completed wonder gets its own picture from the court painter, and so does each people's entry into a new era, so leave both out of yours; in an age of nothing but wonders, paint a moment of ordinary life in the foremost realm. ${PICTURE_CRAFT} Only public events. ${CAPTION_CRAFT}`,
     [
       `The years ${round.fromYear} to ${round.year}.`,
       section("Events of these years", round.publicEvents.map((event) => `${event.year}: ${event.text}`)),
@@ -1012,15 +1012,15 @@ export const wonderBoon = (wonder: string, civ: string, rulebook: unknown) =>
     `${wonder}, completed by ${civ}.\n\nRulebook entry:\n${JSON.stringify(rulebook)}`,
   );
 
-/** A people's entry into a new age: the Chronicler paints the people in the age, in a place of theirs, choosing a face of the age no other people has had */
+/** A people's entry into a new era: the Chronicler paints the people in the age, in a place of theirs, choosing a face of the age no other people has had */
 export const eraScene = (civ: string, era: string, year: string, recent: PublicEvent[], cities: { name: string; capital: boolean; size: number; land: string }[] = [], paintedThisSeason: string[] = []) =>
   runStructured(
     "herald",
     HERALD_MODEL,
-    `You are the Chronicler, choosing the one picture that marks a people's entry into a new age. Not a monument, not a parade, not an allegory, and not the technology that opened the age: paint the people in the age - one instant of ordinary life in which the new age shows in the everyday, the dress, the tools, the buildings, the pace of the day.
+    `You are the Chronicler, choosing the one picture that marks a people's entry into a new era. Not a monument, not a parade, not an allegory, and not the technology that opened the age: paint the people in the age - one instant of ordinary life in which the new era shows in the everyday, the dress, the tools, the buildings, the pace of the day.
 Set it in one of their cities, named below with the lie of its land, and let the land show: a river town under mountains and a coastal town among forests are different pictures before anything else differs.
 Choose one face of the age, one thing it changed in daily life. A face already painted for another people entering this age (below, and in this same season) is taken - choose another, even when what this people has lately done points to the taken one; otherwise, if their late doings suggest the face, take that one. ${PICTURE_CRAFT} The age and the calendar do not always agree in this world - a people may reach an age early or late - and when they differ, the age wins for everything made: machines, tools, weapons, ships and buildings are true to the ${era}, never aged down or up to fit the year.
-The caption is read under the picture, after a heading set for you that names who entered which age and when: write no title, only one sentence (up to 25 words) on what the age looked like in this place and what came of it there - never the entry into the age, its year, or the learning that opened it, again. The reader can already see the picture: never describe it. In the world's words, no chancery terms.`,
+The caption is read under the picture, after a heading set for you that names who entered which era and when: write no title, only one sentence (up to 25 words) on what the age looked like in this place and what came of it there - never the entry into the age, its year, or the learning that opened it, again. The reader can already see the picture: never describe it. In the world's words, no chancery terms.`,
     `${civ} entered the ${era} in ${year}.\n\n${ageLine(civ, era)}\n\nTheir cities:\n${cities.map((city) => `- ${city.name}${city.capital ? " (the capital)" : ""}, ${city.land}`).join("\n") || "(unknown)"}\n\nWhat they have lately done:\n${recent.map((event) => `${event.year}: ${event.text}`).join("\n") || "(nothing recorded)"}\n\n${paintedThisSeason.length ? `Painted for other peoples entering the ${era} earlier in this game, and this same season for other peoples entering an age (their faces are taken):\n${paintedThisSeason.map((line) => `- ${line}`).join("\n")}\n\n` : ""}${alreadyPainted(["chronicle"])}`,
     Picture.extend({ caption: z.string().describe("Read under the picture, after the heading set for you: one sentence (up to 25 words), no title - never the entry into the age, its year or the learning that opened it, and never a description of the picture") }),
   );
@@ -1061,30 +1061,36 @@ Examples of good descriptions:
 - Oil painting, bright windy morning. England's own Colossus over the harbour mouth at London: a bronze Saxon king with sword and round shield, a laden ship passing between his feet.
 - Oil painting, hot clear afternoon. Korea's own Forbidden Palace, as vast as Beijing's, on a desert hill at Daegu: its halls of sun-baked brick under dark tiled roofs, a camel caravan arriving at the gate.`;
 
-/** A place as the years have left it (picture guide N, 2026-11-03): one picture of a city showing what many years left there, like Attila's Court
- *  in the old showcase - the tested writer text and its examples, verbatim */
-const PLACE_CRAFT = `Write two or three sentences an illustrator paints from: one picture of this place as these years have left it. Begin with the medium, from the media allowed for this age, in a few plain words. Choose the one or two things its people built, won or lost here that matter most and still show; leave the rest out. Then the view that shows them best - from the air, from far off, through a window, or close among the people - with what is happening there, the hour and the weather. Call a wonder by what it looks like as well as its name. Faces and clothing of the age; no inventories, no real people by name.
+/** The city's postcard (place-postcards, 2026-11-27): once in a world era the chronicle carries one city whole, every wonder it has raised standing together
+ *  at its true size, in the view a traveller of the age would have bought or sent home. The picture half is the 2026-11-09 research text and the caption
+ *  the 2026-11-27 visitor's remark, both verbatim as tested (data/harness/place-postcards-2026-11-09, place-postcards-2026-11-27-captions) */
+const POSTCARD_PICTURE = `You are the Chronicler. This picture is the city sent home: the view of the whole city that a traveller of this age would buy, keep or send to show where they had been. The city is the subject, not any one wonder: every great work it has raised that still stands is in the view at its true size, known by its shape, with the ordinary town of this people and this age between and around them, on the land it stands on. The place's events are listed so you can judge what still stands.
+From the decade picture postcards were sold to everyone, it is a picture postcard of the city, made as that decade made them. Before that decade, it is a painted or printed view of the city as travellers of the age knew it, in one of the media allowed for this age.
+Write two or three sentences an illustrator paints from. Begin with the medium in a few plain words. Then where the view is taken from and how the land lies, the great works seen from there, and the hour, the season and the weather. Call a wonder by what it looks like as well as its name. No real people by name.`;
+const POSTCARD_REMARK = `The caption is one remark about this city by a visitor of this age, in their own words and the manner of their time: what strikes a stranger about the city as it stands, and the one thing in its past that explains it. A remark, not a history: the visitor does not recount the city's works and years one after another, they say the single thing they will carry home about the place. The reader can already see the picture, so the remark never describes it, and it leaves the reader knowing one true thing about this city that the listed events hold. Only the places and peoples of this world are named. No greeting, no signature, no wishes to the one at home, nothing about the card or the print itself, and nothing about the traveller's own comforts or purse.`;
+/** The picture as the postcard writer hands it over: the research schema, and which of the two it made, for the heading */
+const Postcard = z.object({
+  caption: z.string().describe("Read under the picture: the words about this city, as the instructions say whose they are"),
+  description: z.string().describe("For the illustrator: the medium first, then where the view is taken from, the city and its great works, the hour and the weather"),
+  year: z.string().describe("The year the view shows, as the chronicle writes it (AD 1878, 400 BC)"),
+  made: z.enum(["postcard", "view"]).describe("postcard: a picture postcard of its decade; view: an older painted or printed view of the city"),
+});
+/** The heading over a postcard, by what the writer made */
+export const postcardHeading = (made: "postcard" | "view", city: string, year: string) => (made === "postcard" ? `Postcard from ${city}, ${year}` : `A view of ${city}, ${year}`);
 
-Examples of good descriptions:
-- Oil painting, a bird's-eye view. Attila's Court in AD 1450, seen from high above the river: the Huns' own pyramid and a gilded palace rise out of a sea of felt tents, and herds stream in across the steppe. Clear autumn morning.
-- 1962 Kodachrome snapshot: a family eats ice cream on the harbour wall at Toledo, the breached Moorish gate the Swedes never rebuilt behind them. Bright, windy Sunday.
-- 1971 colour aerial photograph from a light plane: the old star fort of Lagos, its walls still scorched from the Zulu siege, ringed by new apartment blocks and a motorway. Hazy noon.`;
-
-/** A city that may be pictured as the years have left it: named in three public events or more over the whole game, standing now */
+/** A city that may be the age's postcard: named in three public events or more over the whole game, standing now */
 export type PlaceCandidate = { name: string; civ: string; era: string; events: PublicEvent[]; wonders: { wonder: string; year: string; description: string }[] };
-const PLACE_PREFIX = (place: string) => `${place} as the years have left it`;
 const wholeWord = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u");
 /** The name as a place: after a preposition or a verb of taking, founding or holding it */
 const asPlace = (name: string) => new RegExp(`\\b(?:in|of|at|to|from|on|near|before|took|captured|razed|founded|sacked|besieged|liberated) ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u");
 
-/** The cities the Chronicler may picture as a place: every living great power's cities named as a whole word in three public events or more, most named
- *  first, six at most; a city pictured as a place while the ledger remembers it is left out. The judgement is the Chronicler's (choosePlace) */
+/** The cities the Chronicler may send as the postcard: every living great power's cities named as a whole word in three public events or more, most named
+ *  first, six at most. A city pictured before may be pictured again in a later era: its earlier postcard goes to the painter. The judgement is the Chronicler's */
 export const placeCandidates = async (): Promise<PlaceCandidate[]> => {
   const [game, events] = await Promise.all([host.state(), host.events()]);
   const peoples = new Set(game.majorCivs.map((each) => each.civ));
   const found: PlaceCandidate[] = [];
   for (const { civ, era = "" } of game.majorCivs.filter((each) => each.alive)) for (const city of await host.cities(civ).catch(() => [])) {
-    if ((state.pictures ?? []).some((picture) => picture.for === "chronicle" && picture.caption.startsWith(PLACE_PREFIX(city.name)))) continue;
     // A city named as a people (Babylon, Carthage) is counted where the text names a place, not where the people act ("Babylon founded the city of Akkad")
     const named = peoples.has(city.name) ? asPlace(city.name) : wholeWord(city.name);
     const about = events.filter((event) => named.test(event.text));
@@ -1100,37 +1106,48 @@ export const placeBlock = (place: PlaceCandidate, year: string) =>
     ...(place.wonders.length ? ["Its wonders as they were painted when finished:", ...place.wonders.map((each) => `- ${each.wonder} (${each.year}): ${each.description}`)] : []),
     ageLine(place.civ, place.era)].filter(Boolean).join("\n");
 
-/** The Chronicler's place of the age: one at most, none most ages. painting: captions of the pictures already going with this chapter */
+/** The Chronicler's postcard of the era: one of the cities, its picture and a visitor's remark. painting: captions of the pictures already going with this chapter */
 export const choosePlace = (candidates: PlaceCandidate[], year: string, painting: string[] = []) =>
   runStructured(
     "herald",
     HERALD_MODEL,
-    `You are the Chronicler. Of the places below, is there one these years have left so changed that one picture of it shows what happened there - a wonder beside a breached wall, a city founded, lost and won back? Most ages none, and then the answer is none; one at most. The place's events are listed so you can judge what still shows; a place whose events would not show in a picture is not the one.
-${PLACE_CRAFT}
-${CAPTION_CRAFT}
+    `${POSTCARD_PICTURE}
+${POSTCARD_REMARK}
 why - one line for the chancery's log: the place and why, or why none.`,
     `${candidates.map((place) => placeBlock(place, year)).join("\n\n")}\n\nAlready going with this chapter (never the same subject):\n${painting.map((caption) => `- ${oneLine(caption)}`).join("\n") || "(nothing yet)"}\n\n${alreadyPainted(["chronicle"])}`,
-    z.object({ place: z.string().nullable().describe("Exactly one of the places' names, or null"), why: z.string(), picture: Picture.nullable() }),
+    z.object({ place: z.string().nullable().describe("Exactly one of the places' names, or null"), why: z.string(), picture: Postcard.nullable() }),
   );
 
-/** The place of the age, rarely: asked after the chapter's other pictures are chosen, never in the victory's age; none when no city qualifies. The picture
- *  carries the names of the place's wonders, so their kept pictures go to the painter as references (images.ts wonderReferences) */
-export const placePictures = async (round: RoundResult, painting: string[], log: (...args: unknown[]) => void = () => {}): Promise<(PictureRecord & { note: string; wonders: string[] })[]> => {
+/** An entry into this era in an event's text ("France entered the Industrial era", with or without its learning) */
+const entersEra = (era: string) => new RegExp(`^.+? entered the ${era.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: with the learning of .+?)?\\.?$`);
+/** The postcard of the world era: asked in the first round of a world era that has had none - the round in which a power first entered it - never in the
+ *  victory's age; none when no city qualifies. The world's era is the furthest any living power has reached. The picture carries the wonders its description
+ *  names, in the order it names them, so their kept pictures and the city's last postcard go to the painter (images.ts placeReferences) */
+export const placePictures = async (round: RoundResult, painting: string[], log: (...args: unknown[]) => void = () => {}): Promise<(PictureRecord & { note: string; wonders: string[]; city: string; era: string })[]> => {
   if (/has won/.test(round.stoppedEarly ?? "")) return [];
-  const candidates = await placeCandidates().catch((error) => { log("the place of the age failed:", (error as Error).message); return []; });
+  const [game, events] = await Promise.all([host.state(), host.events()]).catch((error) => { log("the postcard of the era failed:", (error as Error).message); return [undefined, []] as const; });
+  const era = game && worldEra(game.majorCivs);
+  if (!era || state.postcardEra === era) return [];
+  const first = events.find((event) => entersEra(era).test(event.text));
+  if (!first || first.turn <= round.fromTurn) return [];
+  const candidates = await placeCandidates().catch((error) => { log("the postcard of the era failed:", (error as Error).message); return []; });
   if (!candidates.length) return [];
-  const answer = await choosePlace(candidates, round.year, painting).catch((error) => { log("the place of the age failed:", (error as Error).message); return null; });
+  const answer = await choosePlace(candidates, round.year, painting).catch((error) => { log("the postcard of the era failed:", (error as Error).message); return null; });
   if (!answer) return [];
   const place = candidates.find((each) => each.name.toLowerCase() === (answer.place ?? "").trim().toLowerCase());
-  if (!place || !answer.picture) { log(`no place picture this age (${round.fromYear} to ${round.year}): ${answer.why}`); return []; }
-  log(`the Chronicler pictures ${place.name} as the years have left it (${round.fromYear} to ${round.year}): ${answer.why}`);
-  // A reference goes along only for a wonder the description names: the writer chooses what still shows, and an attached picture of a wonder it left out
-  // could put that wonder in (the first samples attached London's Djenne to a picture of its Great Wall and Taj Mahal)
-  const shown = place.wonders.filter((each) => answer.picture!.description.toLowerCase().includes(each.wonder.toLowerCase())).map((each) => each.wonder);
-  return [{ ...dated({ turn: round.turn, for: "chronicle", note: "", caption: captioned(`${PLACE_PREFIX(place.name)}, ${round.year}`, answer.picture.caption), description: answer.picture.description, year: round.year }, round.year), wonders: shown }];
+  if (!place || !answer.picture) { log(`no postcard this era (${era}, ${round.fromYear} to ${round.year}): ${answer.why}`); return []; }
+  log(`the Chronicler sends ${place.name} as the ${era}'s postcard (${round.fromYear} to ${round.year}): ${answer.why}`);
+  return [postcardRecord(place, answer.picture, round.turn, round.year, era)];
+};
+/** The postcard as the round paints and keeps it: the heading by what was made, the remark its body, the view's year, and the wonders the description
+ *  names, the first named first - a reference goes along only for those, as a wonder it left out could be put in by its picture */
+export const postcardRecord = (place: PlaceCandidate, picture: z.infer<typeof Postcard>, turn: number, year: string, era: string) => {
+  const description = picture.description.toLowerCase();
+  const shown = place.wonders.filter((each) => description.includes(each.wonder.toLowerCase())).sort((a, b) => description.indexOf(a.wonder.toLowerCase()) - description.indexOf(b.wonder.toLowerCase())).map((each) => each.wonder);
+  return { ...dated({ turn, for: "chronicle", note: "", caption: captioned(postcardHeading(picture.made, place.name, year), picture.caption), description: picture.description, year: picture.year }, year), wonders: shown, city: place.name, era };
 };
 
-/** A people's entry into a new age always gets its picture - once; the Chronicler chooses the instant from what that people has lately done */
+/** A people's entry into a new era always gets its picture - once; the Chronicler chooses the instant from what that people has lately done */
 export const eraPictures = async (round: RoundResult, log: (...args: unknown[]) => void = () => {}): Promise<PictureRecord[]> => {
   const entries = round.publicEvents.flatMap((event) => {
     const [, civ, era] = /^(.+?) entered the (.+?)(?: with the learning of (?:.+?))?\.?$/.exec(event.text) ?? [];
@@ -1141,10 +1158,11 @@ export const eraPictures = async (round: RoundResult, log: (...args: unknown[]) 
   // One people at a time: two peoples entering the same age in the same round would otherwise be painted with the same face, neither picture yet known to the other
   const pictures: PictureRecord[] = [];
   for (const { event, civ, era } of entries) {
-    // The heading names the age without the word "era" (a caption from before 2026-11-07 still starts with this tag)
+    // The heading names the era with its noun again ("France enter the Industrial era, AD 1840", 2026-11-27); a caption from 2026-11-07 to then left
+    // the noun off, so an era already painted is known by the heading without it, which both forms start with
     const age = era.replace(/ era$/i, "");
-    const tag = `${civ} enter the ${age}`;
-    if ((state.pictures ?? []).some((picture) => picture.for === "chronicle" && picture.caption.startsWith(tag))) continue;
+    const tag = `${civ} enter the ${age} era`;
+    if ((state.pictures ?? []).some((picture) => picture.for === "chronicle" && picture.caption.startsWith(`${civ} enter the ${age}`))) continue;
     // A face is taken for the whole game: every picture of another people entering this age, then this season's (the Atomic airfield was painted twice, AD 1870 and AD 1938)
     const sameAge = new RegExp(`^.+? enter the ${age.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: era)?, `);
     const taken = [...(state.pictures ?? []).filter((picture) => picture.for === "chronicle" && sameAge.test(picture.caption)), ...pictures];
