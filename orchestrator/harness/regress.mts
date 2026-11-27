@@ -1000,34 +1000,80 @@ const CASES: Record<string, () => Promise<void>> = {
     const top = candidates[0];
     state.paintedWonders = [{ wonder: "Colossus", civ: top.civ, place: top.name, year: "AD 90", description: "Oil painting. The Colossus at its harbour." },
       { wonder: "Petra", civ: top.civ, place: top.name, year: "AD 95", description: "Oil painting. Petra in its gorge." }];
-    const calls: { systemPrompt: string; prompt: string }[] = [];
+    // The postcard (2026-11-27, data/briefs/place-postcards-2026-11-27.md): once in a world era, the furthest any living power has reached, asked in the round
+    // a power first entered it. The case raises the top city's people to the Information era, its entry inside the round, on the real host's events
+    const calls: { systemPrompt: string; prompt: string; outputSchema?: unknown }[] = [];
     let choice: string | null = top.name;
-    const scene = { caption: "A title. A sentence.", description: "Oil painting, a bird's-eye view. The colossus over the place.", year: "AD 1" };
+    let scene: Record<string, string> = { caption: "Every ship that sails in passes under the giant, put up after the harbour burned.", description: "1950s real-photo postcard from the headland. Petra cut in the cliff behind, the colossus over the harbour.", year: "AD 1955", made: "postcard" };
     agents.standInForModels((asked) => { calls.push(asked); return { text: "", data: { place: choice, why: "stand-in why", picture: choice ? scene : null } }; });
     const logged: string[] = [];
     const round = { fromTurn: game.turn - 12, turn: game.turn, fromYear: "AD 1", year: game.year, publicEvents: [], rankings: [] } as any;
+    const { host: api } = await import("../src/host.ts");
+    const real = { state: api.state, events: api.events };
+    let entryTurn = game.turn;
+    api.state = async () => { const now = await real.state(); return { ...now, majorCivs: now.majorCivs.map((each) => (each.civ === top.civ ? { ...each, era: "Information era" } : each)) }; };
+    api.events = async () => [...(await real.events()), { turn: entryTurn, year: game.year, text: `${top.civ} entered the Information era with the learning of Computers.` }];
+    const asks = async (at = round) => { const before = calls.length; const made = await agents.placePictures(at, [], (...args) => logged.push(args.join(" "))); return { made, asked: calls.length > before }; };
     try {
+      state.postcardEra = undefined;
       const chosen = await agents.placePictures(round, ["Going already. A sentence."], (...args) => logged.push(args.join(" ")));
       const call = calls.at(-1)!;
-      check("W50 the chooser's instructions: the opening, the tested writer text and its Attila example", call.systemPrompt.startsWith("You are the Chronicler. Of the places below, is there one these years have left so changed")
-        && call.systemPrompt.includes("Write two or three sentences an illustrator paints from: one picture of this place as these years have left it.") && call.systemPrompt.includes("Attila's Court in AD 1450, seen from high above the river"));
+      check("W50 the postcard writer's instructions: the tested picture half, the visitor's remark as the caption, the why line; the old opening, craft and examples gone",
+        call.systemPrompt.startsWith("You are the Chronicler. This picture is the city sent home: the view of the whole city that a traveller of this age would buy, keep or send to show where they had been.")
+        && call.systemPrompt.includes("From the decade picture postcards were sold to everyone, it is a picture postcard of the city, made as that decade made them.")
+        && call.systemPrompt.includes("\nThe caption is one remark about this city by a visitor of this age, in their own words and the manner of their time: what strikes a stranger about the city as it stands, and the one thing in its past that explains it.")
+        && call.systemPrompt.endsWith("nothing about the traveller's own comforts or purse.\nwhy - one line for the chancery's log: the place and why, or why none.")
+        && !/Attila|as these years have left it|Most ages none|back -/.test(call.systemPrompt) && /"postcard","view"/.test(JSON.stringify(call.outputSchema)), call.systemPrompt.slice(0, 300));
       const era = game.majorCivs.find((each) => each.civ === top.civ)!.era;
       check("W50 each candidate's block in the tested form: first line, its events, its wonders, the owner's age", candidates.every((place) => call.prompt.includes(`${place.name}, a city of ${place.civ}, as the years up to ${game.year} have left it. What happened there:\n- ${place.events[0].year}: ${place.events[0].text}`))
-        && call.prompt.includes(`Its wonders as they were painted when finished:\n- Colossus (AD 90): Oil painting. The Colossus at its harbour.\n- Petra (AD 95): Oil painting. Petra in its gorge.\nThe people's age: ${top.civ}, the ${era}.`), call.prompt.slice(0, 400));
+        && call.prompt.includes(`Its wonders as they were painted when finished:\n- Colossus (AD 90): Oil painting. The Colossus at its harbour.\n- Petra (AD 95): Oil painting. Petra in its gorge.\nThe people's age: ${top.civ}, the Information era.`), call.prompt.slice(0, 400) + era);
       check("W50 the captions already going are in the input", call.prompt.includes("Already going with this chapter (never the same subject):\n- Going already. A sentence."));
-      check("W50 a chosen place: one picture for the chronicle, its prefix the heading, a break, the writer's caption the body, of the age's end, with the wonders its description names (Petra is left out)", chosen.length === 1 && chosen[0].for === "chronicle"
-        && chosen[0].caption === `${top.name} as the years have left it, ${game.year}\n\nA title. A sentence.` && chosen[0].year === game.year && chosen[0].wonders.join() === "Colossus", JSON.stringify(chosen));
+      check("W50 a postcard: \"Postcard from <City>, <year>\" the heading, a break, the visitor's remark the body; the view's year; the wonders in the order the description names them; the city and the world era",
+        chosen.length === 1 && chosen[0].for === "chronicle" && chosen[0].caption === `Postcard from ${top.name}, ${game.year}\n\n${scene.caption}` && chosen[0].year === "AD 1955"
+        && chosen[0].wonders.join() === "Petra,Colossus" && chosen[0].city === top.name && chosen[0].era === "Information era", JSON.stringify(chosen));
+      scene = { ...scene, made: "view", description: "Copperplate etching of the city from the hills. The colossus over the harbour." };
+      const view = (await asks()).made;
+      check("W50 an older view: \"A view of <City>, <year>\", and only the named wonder goes", view.length === 1 && view[0].caption.startsWith(`A view of ${top.name}, ${game.year}\n\n`) && view[0].wonders.join() === "Colossus", JSON.stringify(view));
       choice = null;
-      const none = await agents.placePictures(round, [], (...args) => logged.push(args.join(" ")));
-      check("W50 none: no picture, the why in the log", none.length === 0 && logged.some((line) => /^no place picture this age .*: stand-in why$/.test(line)), logged.join(" | "));
+      const none = await asks();
+      check("W50 none: no picture, the why in the log", none.made.length === 0 && logged.some((line) => /^no postcard this era \(Information era, .*\): stand-in why$/.test(line)), logged.join(" | "));
       choice = "Atlantis";
-      check("W50 a place that is no candidate counts as none", (await agents.placePictures(round, [])).length === 0);
+      check("W50 a place that is no candidate counts as none", (await asks()).made.length === 0);
       choice = top.name;
-      state.pictures = [{ turn: 1, year: "AD 1", for: "chronicle", caption: `${top.name} as the years have left it, AD 1. Earlier.`, description: "" }];
-      check("W50 a place pictured while the ledger remembers it is no candidate", !(await agents.placeCandidates()).some((place) => place.name === top.name));
+      state.postcardEra = "Information era";
+      check("W50 one postcard per world era: an era that has had one is not asked again", !(await asks()).asked);
+      state.postcardEra = "Atomic era";
+      entryTurn = round.fromTurn;
+      check("W50 not the era's first round: the first entry into the world era before this round, no ask", !(await asks()).asked);
+      entryTurn = game.turn;
+      check("W50 the first round of a world era that has had none: asked", (await asks()).asked);
+      api.state = async () => { const now = await real.state(); return { ...now, majorCivs: now.majorCivs.map((each) => ({ ...each, era: "Ancient era" })) }; };
+      check("W50 a world era no power entered by an event (the Ancient) is never asked", !(await asks()).asked);
+      api.state = async () => { const now = await real.state(); return { ...now, majorCivs: now.majorCivs.map((each) => (each.civ === top.civ ? { ...each, era: "Information era" } : each)) }; };
+      state.pictures = [{ turn: 1, year: "AD 1", for: "chronicle", caption: `Postcard from ${top.name}, AD 1\n\nEarlier.`, description: "" }, { turn: 1, year: "AD 1", for: "chronicle", caption: `${top.name} as the years have left it, AD 1. Earlier.`, description: "" }];
+      check("W50 a city pictured before is still a candidate: the ledger no longer keeps it out", (await agents.placeCandidates()).some((place) => place.name === top.name));
       const before = calls.length;
       check("W50 in the victory's age, no call", (await agents.placePictures({ ...round, stoppedEarly: "Greece has won a Scientific victory" }, [])).length === 0 && calls.length === before);
-    } finally { agents.standInForModels(undefined); state.pictures = saved.pictures; state.paintedWonders = saved.wonders; }
+    } finally { agents.standInForModels(undefined); state.pictures = saved.pictures; state.paintedWonders = saved.wonders; state.postcardEra = undefined; api.state = real.state; api.events = real.events; }
+    // Then and now, and the cap: a city's last postcard goes first, then the wonders in the order named, five pictures in all (the direct test, 2026-11-27:
+    // Codex painted with five, none with six or seven)
+    const card = Buffer.from("an earlier postcard");
+    const seven = ["Alhambra", "Colossus", "Kremlin", "Great Lighthouse", "Hagia Sophia", "Terracotta Army", "Statue of Liberty"];
+    for (const wonder of seven) images.keepWonderPicture(wonder, Buffer.from(wonder));
+    images.keepPostcard(top.name, card);
+    const again = images.placeReferences(top.name, seven, "AD 1700");
+    check("W50 a city painted again: its last postcard first, then the first-named wonders, five pictures in all", images.PLACE_ATTACHMENTS === 5 && again.references.length === 5 && again.references[0].png.equals(card)
+      && again.references[0].name === `earlier-${top.name.replace(/[^A-Za-z0-9-]+/g, "-")}.png` && again.shown.join() === seven.slice(0, 4).join() && again.earlier?.year === "AD 1700", JSON.stringify({ shown: again.shown, refs: again.references.map((each) => each.name) }));
+    const first = images.placeReferences(top.name, seven);
+    check("W50 a city's first postcard: five wonders, no earlier picture", first.references.length === 5 && first.shown.join() === seven.slice(0, 5).join() && first.earlier === undefined, JSON.stringify(first.shown));
+    check("W50 a city with no postcard kept: no earlier picture, whatever year is given", images.placeReferences("Atlantis", ["Petra"], "AD 1700").earlier === undefined);
+    const thenAndNow = images.picturePrompt({ description: "1950s postcard. The city.", year: "AD 1955" }, again.shown, again.earlier);
+    check("W50 the painted prompt of a city painted again: the wonders' line, then the tested earlier line, then the year", thenAndNow.includes(`\n\nThe attached picture ${again.earlier!.name} shows this same city as it was pictured in AD 1700. Keep how the land lies and where its old works stand; everything built since, the people and the medium belong to this picture's own year.\n\nThe year is AD 1955.`)
+      && thenAndNow.indexOf("as first painted") < thenAndNow.indexOf("shows this same city"), thenAndNow);
+    const index = readFileSync("src/index.ts", "utf8");
+    check("W50 the round paints a postcard with placeReferences and the city's kept year, keeps it as the city's last and the era's, and a new world forgets them",
+      index.includes("picture.city ? placeReferences(picture.city, picture.wonders ?? [], state.postcards?.[picture.city])") && /keepPostcard\(card\.city, png\);\n\s*\(state\.postcards \?\?= \{\}\)\[card\.city\] = card\.year;\n\s*state\.postcardEra = card\.era;/.test(index)
+      && index.includes("state.postcards = {}; state.postcardEra = undefined; forgetPostcards();"), "index.ts");
     check("W50 the painted prompt without attachments is unchanged", images.picturePrompt({ description: "A scene.", year: "AD 100" }) === "A scene.\n\nThe year is AD 100. No text or lettering. No real people.");
     const one = images.picturePrompt({ description: "Oil painting, a bird's-eye view. The place.", year: "AD 100" }, ["Colossus"]);
     check("W50 one wonder attached: the singular line, the medium lowercased", one === "Oil painting, a bird's-eye view. The place.\n\nThe attached picture shows the Colossus as first painted. Take only how it looks, not the style: this picture is oil painting, a bird's-eye view.\n\nThe year is AD 100. No text or lettering. No real people.", one);
@@ -1629,19 +1675,22 @@ const CASES: Record<string, () => Promise<void>> = {
       const aged = await agents.eraPictures(round, log);
       const eraCall = calls.at(-1)!;
       const block = eraCall.prompt.slice(eraCall.prompt.indexOf("Painted for other peoples entering the Renaissance era earlier in this game"), eraCall.prompt.indexOf("Pictures already painted in recent years"));
-      check("W58 an age picture's caption: the heading set, without \"era\", a break, then the writer's sentence alone", aged.length === 1 && aged[0].caption === `${ours} enter the Renaissance, AD 900\n\nCounting houses opened on every quay, and the river carried ledgers as often as grain.`, JSON.stringify(aged));
+      check("W58 an era picture's caption: the heading set, with \"era\" again (2026-11-27), a break, then the writer's sentence alone", aged.length === 1 && aged[0].caption === `${ours} enter the Renaissance era, AD 900\n\nCounting houses opened on every quay, and the river carried ledgers as often as grain.`, JSON.stringify(aged));
       check("W58 an earlier age's picture of the same era is a taken face, on one line; another era's is not", block.includes(`- ${other} enter the Renaissance era, AD 500. The printers. Presses ran all night. - Oil painting. A printing shop by the river.`) && !block.includes("scriptorium")
         && !eraCall.prompt.slice(eraCall.prompt.indexOf("Pictures already painted in recent years")).includes("printing shop"), block);
-      check("W58 the age's writer is told the heading names the entry, and not to restate the entry, the year or the learning; no title asked", /after a heading set for you that names who entered which age and when: write no title, only one sentence \(up to 25 words\) on what the age looked like in this place and what came of it there - never the entry into the age, its year, or the learning that opened it, again/.test(eraCall.systemPrompt)
+      check("W58 the age's writer is told the heading names the entry, and not to restate the entry, the year or the learning; no title asked", /after a heading set for you that names who entered which era and when: write no title, only one sentence \(up to 25 words\) on what the age looked like in this place and what came of it there - never the entry into the age, its year, or the learning that opened it, again/.test(eraCall.systemPrompt)
         && !eraCall.systemPrompt.includes("a short title, a full stop") && /no title - never the entry into the age/.test(JSON.stringify(eraCall.outputSchema)), eraCall.systemPrompt.slice(-700));
       check("W59 no fixed list of faces: the writer is asked for one thing the age changed in daily life, and no face of the old lists is in the prompt (era-faces-list brief)", eraCall.systemPrompt.includes("Choose one face of the age, one thing it changed in daily life.")
         && !/the printing shop|the star-gazer's tower|the airfield|a temple's steps|the railway crowd|the computer hall|the castle walls going up|the factory floor/.test(eraCall.systemPrompt), eraCall.systemPrompt.slice(-900));
       // The tag still keeps an age from being painted twice: a caption with the break, and one from before it (with "era")
-      for (const kept of [aged[0], { ...oldFace, caption: `${ours} enter the Renaissance era, AD 900. Old. Old sentence.` }]) {
+      for (const [form, kept] of [["the new caption", aged[0]], ["a caption from before 2026-11-07", { ...oldFace, caption: `${ours} enter the Renaissance era, AD 900. Old. Old sentence.` }],
+        ["a caption from 2026-11-07, without the noun", { ...oldFace, caption: `${ours} enter the Renaissance, AD 900\n\nOld sentence.` }]] as const) {
         state.pictures = [kept];
         const before = calls.length;
-        check(`W58 an age already painted is not painted again (${kept === aged[0] ? "the new caption" : "a caption from before"})`, (await agents.eraPictures(round, log)).length === 0 && calls.length === before);
+        check(`W58 an era already painted is not painted again (${form})`, (await agents.eraPictures(round, log)).length === 0 && calls.length === before);
       }
+      check("W58 the era picture's writer and the chapter's say a new era, not a new age", eraCall.systemPrompt.includes("the one picture that marks a people's entry into a new era.") && eraCall.systemPrompt.includes("in which the new era shows in the everyday")
+        && !/new age/.test(eraCall.systemPrompt) && readFileSync("src/agents.ts", "utf8").includes("and so does each people's entry into a new era, so leave both out of yours"));
       // The victory: its title the heading, the Chronicler's sentence the body
       api.state = async () => ({ ...(await saved.hostState()), winner: ours, victoryType: "Scientific" });
       state.pictures = [];

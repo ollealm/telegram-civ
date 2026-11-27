@@ -138,6 +138,10 @@ export type State = {
   pictures?: Picture[];
   /** Every wonder picture painted, beyond the ledger's sixty: a place picture names a city's wonders by them, and their PNGs go to its painter (picture guide N) */
   paintedWonders?: { wonder: string; civ: string; place?: string; year: string; description: string }[];
+  /** The world era of the last city postcard: one per world era (place-postcards, 2026-11-27) */
+  postcardEra?: string;
+  /** Each city's last postcard, by city: the year it shows. Its picture is kept beside the wonders' and goes along when the city is painted again */
+  postcards?: Record<string, string>;
   /** The age being played, kept on disk as it goes: after urgent news (urgent) the rest of it is played once the councils have risen; after a restart, the rest of it is played on.
    *  Cleared once every turn of it is played. remaining is an older file's way of saying where it ends. */
   pendingRound?: {
@@ -225,6 +229,12 @@ export function remember(seat: Seat, message: ChatMessage) {
   if (seat.chat.length > CHAT_CEILING) seat.chat.splice(0, seat.chat.length - CHAT_CEILING);
   persist();
 }
+
+/** The engine's eras in order; a world's era is the furthest any living power has reached */
+export const ERAS = ["Ancient", "Classical", "Medieval", "Renaissance", "Industrial", "Modern", "Atomic", "Information", "Future"];
+export const eraRank = (era?: string) => ERAS.findIndex((name) => era?.startsWith(name));
+export const worldEra = (majorCivs: { alive: boolean; era?: string }[]) =>
+  majorCivs.filter((civ) => civ.alive && eraRank(civ.era) >= 0).sort((a, b) => eraRank(b.era) - eraRank(a.era))[0]?.era;
 
 const PICTURE_MEMORY = 60;
 
