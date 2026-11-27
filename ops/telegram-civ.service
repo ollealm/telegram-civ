@@ -1,0 +1,23 @@
+# The game as a systemd user service on a Linux host: up at boot, started again if it stops.
+# The checkout is expected at ~/Code/telegram-civ with unciv/ and .env inside (see the README's setup).
+#   mkdir -p ~/.config/systemd/user && cp ops/telegram-civ.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now telegram-civ
+#   sudo loginctl enable-linger "$USER"      (once: lets it run without anyone logged in)
+# A Telegram bot is polled by one machine only: stop the game everywhere else before starting it here.
+[Unit]
+Description=Telegram Civ - host and orchestrator
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/Code/telegram-civ
+# mise's shims carry node, npm, claude and codex
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash %h/Code/telegram-civ/start.sh
+Restart=always
+RestartSec=10
+# start.sh's children (the host, the orchestrator and the agents they run) stop with it
+KillMode=control-group
+
+[Install]
+WantedBy=default.target

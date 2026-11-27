@@ -400,7 +400,9 @@ export async function asJpeg(png: Buffer): Promise<Buffer> {
   const base = join(tmpdir(), `portrait-${process.pid}-${Date.now()}`);
   writeFileSync(`${base}.png`, png);
   try {
-    await promisify(execFile)("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "85", `${base}.png`, "--out", `${base}.jpg`]);
+    // macOS has sips built in; elsewhere ImageMagick does the same conversion
+    if (process.platform === "darwin") await promisify(execFile)("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "85", `${base}.png`, "--out", `${base}.jpg`]);
+    else await promisify(execFile)("magick", [`${base}.png`, "-quality", "85", `${base}.jpg`]);
     return readFileSync(`${base}.jpg`);
   } finally {
     rmSync(`${base}.png`, { force: true }); rmSync(`${base}.jpg`, { force: true });

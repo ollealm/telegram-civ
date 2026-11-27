@@ -64,7 +64,7 @@ const telegram = createServer((request, response) => {
 });
 await new Promise<void>((done) => telegram.listen(TG_PORT, "127.0.0.1", done));
 
-const host = spawn("/bin/zsh", [join(root, "host.sh"), data, String(PORT)], { stdio: ["ignore", "ignore", "pipe"] });
+const host = spawn("/bin/bash", [join(root, "host.sh"), data, String(PORT)], { stdio: ["ignore", "ignore", "pipe"] });
 const children: ChildProcess[] = [host];
 process.on("exit", () => { for (const child of children) if (child.exitCode === null) child.kill("SIGTERM"); });
 
