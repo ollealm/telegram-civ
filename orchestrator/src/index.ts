@@ -1,6 +1,8 @@
 // Telegram front: one advisor bot per seat, one herald bot for the world newspaper
 
 import { Bot, InlineKeyboard, InputFile, type Context } from "grammy";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { advisorGreeting, eraPictures, oddityPictures, victoryPictures, CLOSING_TAIL, LEAVE, loadSchema, advisorAside, advisorBrief, advisorReply, BRIEF_LENS, clerkBrief, dated, type BriefCommand, textModel, chroniclerEpic, clerkReply, describeDecision, draftClerk, placePictures, pronounLine, realmSaga, wonderBoon, wonderPictures } from "./agents.ts";
 import { card, draftCandidates, draftSovereign, shortenToCard } from "./characters.ts";
 
@@ -11,7 +13,8 @@ import { advisorPortrait, asJpeg, campaignMap, chroniclerEmblem, forgetMaps, for
 import { host, type GameState, type RoundResult } from "./host.ts";
 import { dollars } from "./prices.ts";
 import { letterOf, playRound as runRound, turnsAhead } from "./round.ts";
-import { diedPassing, forgetPicture, headed, oneLine, persist, recordPicture, remember, state, withNote, type Annal, type Candidate, type Picture, type Seat } from "./store.ts";
+import { diedPassing, forgetPicture, headed, HELD_DIR, oneLine, persist, recordPicture, remember, state, withNote, type Annal, type Candidate, type HeldAge, type Picture, type Seat } from "./store.ts";
+import { clockTime, closeAt, DEFAULTS, deliveryAt, describePace, dueAfter, parsePace, remindersAt, zone, type Pace } from "./pace.ts";
 
 /** Rival realms played by the game itself, chosen at random; 0 for an all-human world */
 const AI_CIVS = Number(process.env.AI_CIVS ?? 2);
@@ -157,7 +160,10 @@ async function createWorld() {
   for (const seat of state.seats)
     await host.setOrders(seat.civ, { mayDeclareWar: seat.kind === "agent" || !!seat.mayDeclareWar }).catch((error) => log(`setting the war leave for ${seat.civ} failed:`, error.message));
   state.phase = "audience";
+  // The world's first court counts as letters arrived: the clock starts now, or once the quick start is over
+  state.clock = clocked() ? { lettersAt: clockNow(), dueAt: dueAfter(pace(), clockNow()) } : undefined;
   persist();
+  armClock();
   log(`New world: ${mapSize}; ruled ${ruled.join(", ")}; AI ${others.join(", ") || "none"}`);
   const overview = `A new world has been made: a ${mapSize.toLowerCase()} world of ${MAP_TYPES[mapType] ?? mapType}, home to ${ruled.length + others.length} great peoples and ${CITY_STATES[mapSize] ?? 6} lesser cities. ${state.seats.filter((seat) => seat.kind !== "agent").map((seat) => seat.civ).join(" and ")} answer to rulers at this table${state.seats.some((seat) => seat.kind === "agent") ? `; ${state.seats.filter((seat) => seat.kind === "agent").map((seat) => `${seat.civ} is ruled by ${seat.character?.name}`).join(", ")}, who answer to no one` : ""}${others.length ? `; ${others.length} more peoples keep their own counsel, somewhere beyond the horizon` : ""}. History begins in 4000 BC.`;
   await broadcastHerald(overview);
@@ -340,6 +346,170 @@ function tellTheEnding(game: GameState) {
   return tellingTheEnding;
 }
 
+// ---- The clock (pacing, 2026-11-27, brief data/briefs/pacing-2026-11-27.md) --------------------------------------------------------------------
+// Everything counts back from when the letters are due: the reminder an hour before, the courts closing the lead before. The instants are kept in
+// state (clock), so a restart or a change of pace recomputes from them; a timer wakes tick() at the next one, and tick() does whatever is due.
+
+/** The clock's now: the regress plants one (standInForClock), and then no timer is armed - the case calls tick() itself */
+let clockNow = () => Date.now();
+let clockArmed = true;
+let clockTimer: ReturnType<typeof setTimeout> | undefined;
+export const standInForClock = (now?: () => number) => { clockNow = now ?? (() => Date.now()); clockArmed = !now; if (clockTimer) clearTimeout(clockTimer); clockTimer = undefined; };
+const pace = (): Pace => state.pace ?? { kind: "none" };
+/** The clock runs once the quick start is over, in a game with a pace */
+const clocked = () => pace().kind !== "none" && !((state.quickLeft ?? 0) > 0);
+const lettersDue = () => (clocked() ? state.clock?.dueAt : undefined);
+/** The courts have closed for the coming letters: an emergency now is settled by the advisor without the ruler (point 1) */
+const courtClosed = () => { const due = lettersDue(); return due !== undefined && clockNow() >= closeAt(pace(), due); };
+
+/** Each advisor bot's clock dismissal: the court still sitting at the closing time rises as on a bare /onward, in the seat's own queue */
+const clockDismissers: ((due: number) => Promise<void>)[] = [];
+
+/** One plain line from the clerk through the advisor's bot (point 3): the closing time and when the letters come, in clock times */
+const reminderLine = (seat: Seat, due: number) =>
+  `${seat.clerk?.name ?? "The clerk"}, ${seat.clerk?.title ?? "keeper of the rolls"}: the court closes at ${clockTime(closeAt(pace(), due))}, Majesty, and the letters of the coming years arrive at ${clockTime(due)}.`;
+
+/** A whole age's letters have arrived: the quick start counts down, a pace changed by the first seat takes effect, and the clock counts on from now */
+export async function lettersArrived() {
+  if ((state.quickLeft ?? 0) > 0) state.quickLeft!--;
+  if (state.paceNext) {
+    state.pace = state.paceNext;
+    state.paceNext = undefined;
+    // The other rulers hear it from their clerk, in the reminder's voice; nothing to a sovereign's court
+    for (const seat of state.seats.slice(1).filter((each) => each.kind !== "agent")) await tell(seat, `${seat.clerk?.name ?? "The clerk"}, ${seat.clerk?.title ?? "keeper of the rolls"}: from this age the court keeps a new pace. ${describePace(state.pace)}`);
+  }
+  const now = clockNow();
+  state.clock = clocked() ? { lettersAt: now, dueAt: dueAfter(pace(), now) } : undefined;
+  persist();
+  armClock();
+}
+
+let ticking: Promise<void> | undefined;
+let tickAgain = false;
+/** Does what the clock owes now: a held age whose time has come goes out; past the reminder, each ruler still in court is reminded once; past the
+ *  closing time, every court still sitting - an emergency audience too - is dismissed by the clock, and the years pass. Then the next wake-up is armed */
+export function tick(): Promise<void> {
+  if (ticking) { tickAgain = true; return ticking; }
+  ticking = (async () => {
+    do {
+      tickAgain = false;
+      try {
+        if (state.held && state.held.at <= clockNow()) await deliverHeld();
+        const due = lettersDue();
+        if (due !== undefined && state.phase === "audience") {
+          const inCourt = (await standing()).filter((seat) => seat.kind !== "agent" && !seat.ready && !seat.fallen && seat.character && seat.bot !== undefined);
+          if (clockNow() >= closeAt(pace(), due)) {
+            if (inCourt.length) log(`the clock closes the courts for the letters at ${clockTime(due)}: ${inCourt.map((seat) => seat.civ).join(", ")}`);
+            await Promise.all(inCourt.map((seat) => clockDismissers[seat.bot!]?.(due)));
+          } else if (remindersAt(due).some((at) => clockNow() >= at))
+            for (const seat of inCourt.filter((each) => each.remindedFor !== due)) {
+              seat.remindedFor = due;
+              persist();
+              await tell(seat, reminderLine(seat, due));
+            }
+        }
+      } catch (error) { log("the clock failed:", error); }
+    } while (tickAgain);
+    armClock();
+  })().finally(() => { ticking = undefined; });
+  return ticking;
+}
+
+/** The timer for the next thing the clock owes: a held age's hour, the reminder, the closing time */
+function armClock() {
+  if (clockTimer) clearTimeout(clockTimer);
+  clockTimer = undefined;
+  if (!clockArmed) return;
+  const now = clockNow();
+  const due = lettersDue();
+  const next = [state.held?.at, ...(due !== undefined && state.phase !== "setup" ? [...remindersAt(due), closeAt(pace(), due)] : [])]
+    .filter((at): at is number => at !== undefined && at > now).sort((a, b) => a - b)[0];
+  if (next !== undefined) clockTimer = setTimeout(() => void tick(), Math.min(next - now + 250, 2 ** 31 - 1));
+}
+
+/** A finished age set down to wait for its hour: every picture written as a file under data/game/held, the order kept, the letters' annals and the
+ *  chapter marked held so that a restart does not resend them alone */
+export async function holdAge(chapters: { chapter: string; record?: { undelivered?: boolean; held?: boolean }; pictures: { picture: Picture & { note?: string }; png: Buffer | null }[] }[], letters: Post[], at: number): Promise<HeldAge> {
+  rmSync(HELD_DIR, { recursive: true, force: true });
+  mkdirSync(HELD_DIR, { recursive: true });
+  let n = 0;
+  const file = (png: Buffer | null) => { if (!png) return undefined; const name = `${++n}.png`; writeFileSync(join(HELD_DIR, name), png); return name; };
+  const game = await host.state();
+  const held: HeldAge = {
+    at, turn: game.turn, year: game.year,
+    chapters: chapters.map((post) => {
+      if (post.record) post.record.held = true;
+      return { chapter: post.record ? state.chapters?.indexOf(post.record as NonNullable<typeof state.chapters>[number]) : undefined, text: post.chapter,
+        pictures: post.pictures.filter((each) => each.png).map(({ picture, png }) => ({ file: file(png)!, caption: withNote(picture.caption, picture.note) })) };
+    }),
+    letters: [],
+  };
+  for (const post of letters) {
+    const [scene, marches, painted] = await Promise.all([post.scene, post.marches, post.painted]);
+    if (post.annal) post.annal.held = true;
+    held.letters.push({ civ: post.seat.civ, annal: post.annal ? post.seat.annals?.indexOf(post.annal) : undefined, letter: post.letter, caption: post.caption, scene: file(scene), marches: file(marches), painted: file(painted) });
+  }
+  return held;
+}
+
+/** The held age goes out, from its files: each part marked sent as it goes, so a restart mid-way sends only the rest */
+async function deliverHeld() {
+  const held = state.held!;
+  const read = (name?: string) => (name && existsSync(join(HELD_DIR, name)) ? readFileSync(join(HELD_DIR, name)) : null);
+  log(`the held age (${held.year}) goes out`);
+  for (const part of held.chapters) {
+    if (part.sent) continue;
+    await broadcastHerald(part.text);
+    for (const picture of part.pictures) {
+      const png = read(picture.file);
+      if (png) for (const chatId of state.heraldChats) await herald.api.sendPhoto(chatId, new InputFile(png, "scene.png"), { caption: picture.caption }).catch(() => {});
+    }
+    const record = part.chapter !== undefined ? state.chapters?.[part.chapter] : undefined;
+    if (record) { record.undelivered = undefined; record.held = undefined; }
+    part.sent = true;
+    persist();
+  }
+  for (const part of held.letters) {
+    if (part.sent) continue;
+    const seat = state.seats.find((each) => each.civ === part.civ);
+    const annal = part.annal !== undefined ? seat?.annals?.[part.annal] : undefined;
+    if (seat && botOf(seat) && seat.chatId) await deliverLetter({ seat, annal, letter: part.letter, caption: part.caption, scene: Promise.resolve(read(part.scene)), marches: Promise.resolve(read(part.marches)), painted: Promise.resolve(read(part.painted)) });
+    if (annal) annal.held = undefined;
+    part.sent = true;
+    persist();
+  }
+  state.held = undefined;
+  rmSync(HELD_DIR, { recursive: true, force: true });
+  persist();
+  await ageDelivered(true);
+}
+
+/** The letters are out: the courts open, a fallen realm is told, the dev feed, the ending, a held take; and for a whole age the clock counts on */
+async function ageDelivered(wholeAge: boolean) {
+  state.phase = "audience";
+  persist();
+  const seated = state.seats.filter((seat) => seat.chatId || seat.kind === "agent");
+  const game = await host.state();
+  // A realm that fell this round: its ruler is told once, and gets the saga of their reign
+  for (const seat of seated) {
+    const fell = !game.majorCivs.find((civ) => civ.civ === seat.civ)?.alive;
+    if (fell && !seat.fallen) {
+      seat.fallen = true;
+      await tell(seat, `${seat.civ} is no more, Majesty. Its cities belong to others now, and I have no realm left to counsel. History will remember what you said and did - the Chronicler is writing the saga of your reign now.`);
+      await sendSaga(seat, `${seat.civ} has fallen.`).catch((error) => log("saga failed:", error.message));
+    }
+  }
+  persist();
+  await flushDevFeed(herald, `Round to ${game.year} (turn ${game.turn})${state.pendingRound ? " - interrupted by urgent news" : ""}`);
+  // The game is over when someone has won, or when no ruler is left at the table. Only then, after the last chapter, comes the epic of the whole world.
+  if (gameOver(game, await standing()) && !state.epicTold) await tellTheEnding(game);
+  // A take held while time passed: the advisor who played the age tells it, its ending included; then the chosen one takes the seat
+  await carryOutHeldTakes();
+  // A whole age counts on the clock; an emergency council does not, but a reminder may be owed to its courts at once
+  if (wholeAge) await lettersArrived();
+  else void tick();
+}
+
 async function playRound() {
   // Two rulers dismissing at the same moment must start one round, not two: the round sets the phase before its first await
   if (state.phase === "passing") return;
@@ -347,11 +517,20 @@ async function playRound() {
   const letters: Post[] = [];
   const chapters: { chapter: string; record?: { undelivered?: boolean }; pictures: { picture: Picture & { note?: string }; png: Buffer | null }[] }[] = [];
   let delivered = false;
+  // With a clock the years pass out of sight: no typing while they pass or while the age is held (only an emergency letter reaches a ruler)
+  const outOfSight = clocked();
   try {
     await runRound(seated, {
       working: (seat, work) => {
         const bot = botOf(seat);
-        return bot && seat.chatId ? whileTyping(bot, seat.chatId, work) : work;
+        return bot && seat.chatId && !outOfSight ? whileTyping(bot, seat.chatId, work) : work;
+      },
+      closed: courtClosed,
+      // Settled as after a bare /onward: the way forward the advisor recommended in its emergency letter, or the one the ruler's will points to
+      settle: async (seat, dispatch, news) => {
+        const answer = await advisorReply(seat, `[An emergency has come up after the court closed, so the ruler cannot be asked: ${news.replace(/[.!]+$/, "")}. This is the emergency letter you would have sent:\n${letterOf(dispatch)}\nThe choice is yours now: take the way forward you recommended, or the one the ruler's recorded will and what you know of them point to. Apply it, update your plan, and say in one or two sentences which way you went and why. Nothing you write here reaches the ruler now: your letter for this age tells them what came up and what you did.]`, turnsAhead((await host.state()).turn));
+        seat.dismissed = false; // a settlement is no audience: there is no court to dismiss
+        return answer.replace(new RegExp(`\\n*/(${LEAVE.join("|")})\\s*$`, "i"), "").trim();
       },
       // Nothing is sent as it is written: letters, scenes, maps and the chapter are gathered, painted, and go out together once the age is complete
       dispatch: async (seat, dispatch, round) => {
@@ -428,6 +607,18 @@ async function playRound() {
     // Time keeps passing until they are delivered: a word sent meanwhile goes to the clerk, not to an advisor who has read a letter the ruler has not
     state.phase = "passing";
     persist();
+    const emergency = !!state.pendingRound?.urgent;
+    // With a clock a whole age is held until its letters are due, then sent from its files (an emergency letter goes at once, even outside the window)
+    if (!emergency && clocked()) {
+      const at = deliveryAt(pace(), state.clock?.lettersAt, clockNow());
+      state.held = await holdAge(chapters, letters, at);
+      persist();
+      delivered = true;
+      log(`the age is held until ${clockTime(at)}`);
+      // The dev feed is Olle's, not the rulers': it goes as the age is set down, not at its hour
+      await flushDevFeed(herald, `Round to ${state.held.year} (turn ${state.held.turn}) - held until ${clockTime(at)}`);
+      return void (await tick());
+    }
     for (const post of chapters) {
       await broadcastHerald(post.chapter);
       if (post.record) { post.record.undelivered = undefined; persist(); }
@@ -435,25 +626,8 @@ async function playRound() {
         for (const chatId of state.heraldChats) await herald.api.sendPhoto(chatId, new InputFile(png!, "scene.png"), { caption: withNote(picture.caption, picture.note) }).catch(() => {});
     }
     for (const post of letters) await deliverLetter(post);
-    state.phase = "audience";
-    persist();
     delivered = true;
-    const game = await host.state();
-    // A realm that fell this round: its ruler is told once, and gets the saga of their reign
-    for (const seat of seated) {
-      const fell = !game.majorCivs.find((civ) => civ.civ === seat.civ)?.alive;
-      if (fell && !seat.fallen) {
-        seat.fallen = true;
-        await tell(seat, `${seat.civ} is no more, Majesty. Its cities belong to others now, and I have no realm left to counsel. History will remember what you said and did - the Chronicler is writing the saga of your reign now.`);
-        await sendSaga(seat, `${seat.civ} has fallen.`).catch((error) => log("saga failed:", error.message));
-      }
-    }
-    persist();
-    await flushDevFeed(herald, `Round to ${game.year} (turn ${game.turn})${state.pendingRound ? " - interrupted by urgent news" : ""}`);
-    // The game is over when someone has won, or when no ruler is left at the table. Only then, after the last chapter, comes the epic of the whole world.
-    if (gameOver(game, await standing()) && !state.epicTold) await tellTheEnding(game);
-    // A take held while time passed: the advisor who played the age tells it, its ending included; then the chosen one takes the seat
-    await carryOutHeldTakes();
+    await ageDelivered(!emergency);
   } catch (error) {
     log("Round failed:", error);
     state.phase = "audience"; // whatever failed, the rulers must be able to speak again
@@ -748,7 +922,8 @@ function setUpAdvisor(bot: Bot, index: number) {
     if (seat().setup) await chooseAdvisor(ctx, ctx.match[1]);
   });
 
-  const dismiss = async (reply: (text: string) => Promise<unknown>, silently = false) => {
+  /** closedFor: the court closed by the clock for the letters due then (pacing) - dismissed as on a bare /onward, and the ruler told why */
+  const dismiss = async (reply: (text: string) => Promise<unknown>, silently = false, closedFor?: number) => {
     // Whatever the advisor's dismiss_court asked for is being done now, or cannot be: it never outlives this call
     seat().dismissed = false;
     if (seat().fallen) return reply(`${seat().civ} is no more, Majesty.`);
@@ -762,7 +937,7 @@ function setUpAdvisor(bot: Bot, index: number) {
     const tellDismissed = async () => {
       if (told) return;
       told = true;
-      await reply("The court is dismissed. Until next time.").catch((error) => log(`telling ${seat().civ} of the dismissal failed:`, error.message));
+      await reply(closedFor !== undefined ? `The court has closed, Majesty: the letters of the coming years arrive at ${clockTime(closedFor)}.` : "The court is dismissed. Until next time.").catch((error) => log(`telling ${seat().civ} of the dismissal failed:`, error.message));
     };
     // Dismissed straight after the letter, before the advisor's matters were asked for: the letter puts no question, so no closing pass is owed; the matters'
     // defaults are the advisor's to do while governing, as when the ruler is away - its journal carries them to the look-ins (an emergency council's letter still asks)
@@ -830,6 +1005,16 @@ function setUpAdvisor(bot: Bot, index: number) {
   };
 
   // "/go" alone dismisses the court; "/go and buy the library first" (or a message that ends in /go) is answered and acted on, then time passes
+  // The clock's dismissal (pacing): in the seat's queue, behind any reply still being written; a court that has risen meanwhile is left as it is
+  const clockDismissing = new Set<number>();
+  clockDismissers[index] = (due) => {
+    if (clockDismissing.has(due)) return Promise.resolve();
+    clockDismissing.add(due);
+    return new Promise<void>((resolve) => enqueue(async () => {
+      try { if (!seat().ready && !seat().fallen && state.phase === "audience") await dismiss((text) => tell(seat(), text), true, due); }
+      finally { resolve(); }
+    }));
+  };
   const canHoldAudience = () => !seat().fallen && state.phase === "audience" && !!seat().character;
   // A bare /onward waits its turn behind any reply still being written, like every other message; words after it while time passes go to the clerk
   bot.command(LEAVE, (ctx) => {
@@ -863,7 +1048,9 @@ function setUpAdvisor(bot: Bot, index: number) {
           }).catch(() => {}); // a draft that could not be shown is only a draft: the full answer is sent at the end
         };
         // Anything that sounded like an order went to the council by the clerk's own tool
-        const reply = await whileTyping(bot, chatId, clerkReply(seat(), message, away, show));
+        // With a clock the clerk knows when the news comes: the held age's hour, or the letters' due time while the years pass or after the court has closed
+        const newsAt = away === "passing" ? (state.held ? clockTime(state.held.at) : lettersDue() !== undefined ? clockTime(lettersDue()!) : undefined) : away === "dismissed" && courtClosed() ? clockTime(lettersDue()!) : undefined;
+        const reply = await whileTyping(bot, chatId, clerkReply(seat(), message, away, show, newsAt));
         (seat().clerkChat ??= []).push({ from: "ruler", text: said }, { from: "clerk", text: reply });
         if (seat().clerkChat!.length > 12) seat().clerkChat!.splice(0, seat().clerkChat!.length - 12);
         persist();
@@ -910,6 +1097,8 @@ function setUpAdvisor(bot: Bot, index: number) {
     enqueue(async () => {
       // Decided when the reply is due, not when the message came: a court dismissed or a round begun meanwhile changes who answers
       if (state.phase === "passing" && seat().character) { answered(); return asideFor(message) ? aside(ctx as Context, message) : clerk(ctx as Context, message); }
+      // After the closing time a risen court does not reopen (pacing): the word is the clerk's
+      if (seat().ready && state.phase === "audience" && courtClosed() && seat().character) { answered(); return clerk(ctx as Context, message); }
       if (seat().ready && state.phase === "audience") {
         seat().ready = false;
         const annal = seat().annals?.at(-1);
@@ -1028,7 +1217,10 @@ function setUpAdvisor(bot: Bot, index: number) {
   bot.command("status", async (ctx) => {
     const game = await host.state();
     const ready = state.seats.filter((other) => other.chatId).map((other) => `${other.civ}: ${other.ready ? "ready" : "in audience"}`);
-    await ctx.reply(`${game.year}. ${state.phase === "passing" ? "Time is passing." : ready.join(", ")}`);
+    // The closing time and when the letters come, in clock times (pacing, point 2): here and in the reminder only
+    const due = lettersDue();
+    const clock = state.held ? ` The news of these years comes at ${clockTime(state.held.at)}.` : due !== undefined ? (state.phase === "passing" ? ` The letters are due at ${clockTime(due)}.` : courtClosed() ? ` The court has closed; the letters arrive at ${clockTime(due)}.` : ` The court closes at ${clockTime(closeAt(pace(), due))}; the letters arrive at ${clockTime(due)}.`) : "";
+    await ctx.reply(`${game.year}. ${state.phase === "passing" ? "Time is passing." : ready.join(", ")}${clock}`);
   });
 
   // The record the advisor governs by while the ruler is away - theirs to read, and to correct by saying so in the audience
@@ -1062,9 +1254,12 @@ function setUpAdvisor(bot: Bot, index: number) {
   // Painting can take minutes: it waits behind nothing and holds nothing up
   bot.command("map", (ctx) => void sendMap(bot, seat()).catch(() => ctx.reply("No map to show yet.")));
 
+  /** The pace step's typed answer, when it waits for one (first seat only): for a quarter of an hour, so a wizard left half-way does not take the ruler's words */
+  let paceInput: ((ctx: Context) => Promise<void>) | undefined;
+  let paceInputUntil = 0;
   // The first seat's ruler may start over: /newgame asks how many rulers, how many rival peoples, how large a world
   if (index === 0) {
-    const draft: { humans?: number; agents?: number; ai?: number; difficulty?: string; size?: string; mapType?: string; wonders?: "all" | "rulers" | "advised" } = {};
+    const draft: { humans?: number; agents?: number; ai?: number; difficulty?: string; size?: string; mapType?: string; wonders?: "all" | "rulers" | "advised"; pace?: Pace; quick?: number; purpose?: "newgame" | "change" } = {};
     const row = (keyboard: InlineKeyboard, prefix: string, values: (string | number)[]) => values.forEach((value) => keyboard.text(String(value), `ng:${prefix}:${value}`));
 
     // The workshop door: out-of-character talk with the advisor and clerk, for testing. First seat only; announced to every ruler.
@@ -1082,10 +1277,79 @@ function setUpAdvisor(bot: Bot, index: number) {
       await ctx.reply(`A new world, then. This ends the current game for everyone - nothing changes until you confirm at the end.\n\nHow many rulers will sit at the table? (There are ${advisors.length} advisor bots.)`, { reply_markup: keyboard });
     });
 
-    bot.callbackQuery(/^ng:(humans|agents|ai|difficulty|size|maptype|wonders|confirm|cancel):?(.*)$/, async (ctx) => {
+    // The pace (pacing, 2026-11-27, point 9): the kind by buttons; each kind's defaults in one message with a button to keep them, or typed others,
+    // read forgivingly and said back as understood; then the quick start; all confirmed with the world. /pace changes it mid-game, from the next age
+    const PACE_QUESTION = "How should time pass?\n\nNo clock: an age plays as soon as every ruler is ready and its letters come at once, as in the test games.\nFixed hours: the letters of each age come at set hours of the day.\nDynamic: the letters come as the rulers are ready, within a daily window, with a shortest and a longest wait between them.";
+    const paceKinds = () => new InlineKeyboard().text("No clock", "ng:pace:none").text("Fixed hours", "ng:pace:fixed").text("Dynamic", "ng:pace:dynamic");
+    const keepThese = () => new InlineKeyboard().text("Keep these", "ng:pacekeep");
+    const typeOthers = (pace: Pace) => pace.kind === "fixed" ? "Keep these, or type others: the hours (like 10:00 and 20:00) and the lead (like lead 30 min)." : "Keep these, or type others: the window (like 10:00 to 22:00), min 2h, max 6h or max next day, and the lead (like lead 30 min).";
+    const quickLine = () => (draft.quick ? ` A quick start: the first ${draft.quick} age${draft.quick === 1 ? "" : "s"} run without a clock, then the pace begins.` : "");
+    const zoneLine = () => (draft.pace && draft.pace.kind !== "none" ? ` The clock is ${zone()} time.` : "");
+    const confirmWorld = (ctx: Context) => {
+      paceInput = undefined;
+      const keyboard = new InlineKeyboard().text("Make it so", "ng:confirm").text("Keep the old world", "ng:cancel");
+      return ctx.reply(`A ${draft.size!.toLowerCase()} world of ${MAP_TYPES[draft.mapType ?? "Pangaea"]} with ${draft.humans} ruler${draft.humans === 1 ? "" : "s"}, ${draft.agents ?? 0} sovereign${draft.agents === 1 ? "" : "s"}, ${draft.ai} of the game's own people${draft.ai === 1 ? "" : "s"} played by the game and ${CITY_STATES[draft.size!] ?? 6} lesser cities${draft.wonders === "rulers" ? "; wonders are for the rulers' realms alone" : draft.wonders === "advised" ? "; the game's peoples raise no wonders" : ""}. Each ruler then chooses a people and assembles a court. The current game ends for everyone.\n\n${describePace(draft.pace ?? { kind: "none" })}${quickLine()}${zoneLine()}`, { reply_markup: keyboard });
+    };
+    const confirmChange = (ctx: Context) => {
+      paceInput = undefined;
+      return ctx.reply(`From the next age: ${describePace(draft.pace!)}${zoneLine()}`, { reply_markup: new InlineKeyboard().text("Make it so", "ng:paceset").text("Keep the present pace", "ng:pacecancel") });
+    };
+    const askQuick = (ctx: Context) => {
+      paceInputUntil = Date.now() + 15 * 60_000;
+      paceInput = async (typed) => {
+        const n = Number(typed.message!.text!.trim());
+        if (!Number.isInteger(n) || n < 0 || n > 50) return void (await typed.reply("A number of ages, like 3 - or tap one above."));
+        draft.quick = n;
+        return void (await confirmWorld(typed));
+      };
+      const keyboard = new InlineKeyboard().text("0", "ng:quick:0").text("3 (the usual)", "ng:quick:3").text("5", "ng:quick:5");
+      return ctx.reply("A quick start first? The first ages run without a clock, as fast as everyone is ready and with no window; then the pace begins. Tap a number, or type another.", { reply_markup: keyboard });
+    };
+    const showPace = (ctx: Context, opening: string) => {
+      const kind = draft.pace!.kind as "fixed" | "dynamic";
+      paceInputUntil = Date.now() + 15 * 60_000;
+      paceInput = async (typed) => {
+        const read = parsePace(kind, typed.message!.text!, draft.pace!);
+        if (read.pace) draft.pace = read.pace;
+        return void (await showPace(typed, read.pace ? "Understood." : `I could not read ${read.problem}.`));
+      };
+      return ctx.reply(`${opening ? `${opening} ` : ""}${describePace(draft.pace!)}\n\n${typeOthers(draft.pace!)}`, { reply_markup: keepThese() });
+    };
+
+    bot.command("pace", async (ctx) => {
+      draft.purpose = "change";
+      await ctx.reply(`The present pace: ${describePace(pace())}${(state.quickLeft ?? 0) > 0 ? ` (the quick start has ${state.quickLeft} more age${state.quickLeft === 1 ? "" : "s"} without a clock)` : ""}${state.paceNext ? `\nFrom the next age: ${describePace(state.paceNext)}` : ""}\n\nA change takes effect from the next age. ${PACE_QUESTION}`, { reply_markup: paceKinds() });
+    });
+
+    bot.callbackQuery(/^ng:(humans|agents|ai|difficulty|size|maptype|wonders|pacekeep|paceset|pacecancel|pace|quick|confirm|cancel):?(.*)$/, async (ctx) => {
       await ctx.answerCallbackQuery().catch(() => {});
       const [, step, value] = ctx.match;
-      if (step === "cancel") return void ctx.editMessageText("The old world carries on.");
+      if (step === "cancel") { paceInput = undefined; return void ctx.editMessageText("The old world carries on."); }
+      if (step === "pace") {
+        await takeUp(ctx);
+        draft.pace = value === "fixed" ? DEFAULTS.fixed : value === "dynamic" ? DEFAULTS.dynamic : { kind: "none" };
+        if (draft.pace.kind === "none") { draft.quick = 0; return void (await (draft.purpose === "change" ? confirmChange(ctx) : confirmWorld(ctx))); }
+        return void (await showPace(ctx, ""));
+      }
+      if (step === "pacekeep") {
+        await takeUp(ctx);
+        if (!draft.pace) return;
+        return void (await (draft.purpose === "change" ? confirmChange(ctx) : askQuick(ctx)));
+      }
+      if (step === "quick") {
+        await takeUp(ctx);
+        draft.quick = Number(value);
+        return void (await confirmWorld(ctx));
+      }
+      if (step === "pacecancel") { paceInput = undefined; return void ctx.editMessageText("The pace stays as it is."); }
+      if (step === "paceset") {
+        if (!draft.pace) return;
+        state.paceNext = draft.pace;
+        persist();
+        paceInput = undefined;
+        const due = lettersDue();
+        return void ctx.editMessageText(`From the next age: ${describePace(draft.pace)}${zoneLine()} It begins with the next letters${due !== undefined ? `, due at ${clockTime(due)}` : ""}; the other rulers are told then.`);
+      }
       if (step === "humans") {
         draft.humans = Number(value);
         const keyboard = new InlineKeyboard();
@@ -1127,10 +1391,10 @@ function setUpAdvisor(bot: Bot, index: number) {
       }
       if (step === "wonders") {
         draft.wonders = WONDERS[value];
-        const keyboard = new InlineKeyboard().text("Make it so", "ng:confirm").text("Keep the old world", "ng:cancel");
-        return void ctx.editMessageText(`A ${draft.size!.toLowerCase()} world of ${MAP_TYPES[draft.mapType ?? "Pangaea"]} with ${draft.humans} ruler${draft.humans === 1 ? "" : "s"}, ${draft.agents ?? 0} sovereign${draft.agents === 1 ? "" : "s"}, ${draft.ai} of the game's own people${draft.ai === 1 ? "" : "s"} played by the game and ${CITY_STATES[draft.size!] ?? 6} lesser cities${draft.wonders === "rulers" ? "; wonders are for the rulers' realms alone" : draft.wonders === "advised" ? "; the game's peoples raise no wonders" : ""}. Each ruler then chooses a people and assembles a court. The current game ends for everyone.`, { reply_markup: keyboard });
+        draft.purpose = "newgame";
+        return void ctx.editMessageText(PACE_QUESTION, { reply_markup: paceKinds() });
       }
-      if (state.phase === "passing" || !draft.humans || !draft.size) return void ctx.editMessageText("Send /newgame to begin again.");
+      if (state.phase === "passing" || !draft.humans || !draft.size || !draft.pace) return void ctx.editMessageText("Send /newgame to begin again.");
       // A reply still being written belongs to the old world: it would land in the new one's seat
       if (state.seats.some((other) => other.unanswered?.length)) return void ctx.reply("An advisor is still answering - press Make it so again in a moment.");
       // A ruler keeps their advisor bot's chat from one game to the next; the first seats go to the first bots
@@ -1148,6 +1412,9 @@ function setUpAdvisor(bot: Bot, index: number) {
       state.pictures = []; // the last world's paintings must not steer this one's
       state.paintedWonders = []; forgetWonderPictures(); forgetMaps(); // nor its wonders stand in this one's cities, nor its maps hang here
       state.postcards = {}; state.postcardEra = undefined; forgetPostcards(); // nor its cities' postcards go to the painter
+      // The pace chosen, the quick start counted from the world's first court; nothing of the last world's clock or held age
+      state.pace = draft.pace ?? { kind: "none" }; state.paceNext = undefined; state.quickLeft = draft.pace?.kind === "none" ? 0 : draft.quick ?? 0;
+      state.clock = undefined; state.held = undefined; rmSync(HELD_DIR, { recursive: true, force: true }); armClock();
       state.pendingRound = undefined;
       state.mapSize = draft.size;
       state.mapType = draft.mapType ?? "Pangaea";
@@ -1161,6 +1428,7 @@ function setUpAdvisor(bot: Bot, index: number) {
   } else bot.command("newgame", (ctx) => ctx.reply("Only the ruler of the first seat may start a new game."));
 
   bot.on("message:text", async (ctx) => {
+    if (paceInput && Date.now() < paceInputUntil && !ctx.message.text.startsWith("/")) return paceInput(ctx);
     if (seat().fallen) return ctx.reply(`${seat().civ} is no more, Majesty. Only the Chronicler writes of it now.`);
     if ((state.phase === "passing" || (state.phase === "audience" && seat().ready)) && asideFor(ctx.message.text)) return aside(ctx, ctx.message.text);
     if (state.phase === "passing" && seat().character) return clerk(ctx, ctx.message.text);
@@ -1171,7 +1439,7 @@ function setUpAdvisor(bot: Bot, index: number) {
     else if (seat().floor === "clerk" && !seat().ready && !new RegExp(`\\s/(${LEAVE.join("|")})\\s*$`, "i").test(ctx.message.text)) return clerk(ctx, ctx.message.text);
     // A dismissed court: the advisor has withdrawn until every ruler is ready, and the clerk keeps the ruler company - unless the advisor is called back by name
     if (seat().ready && seat().character && state.phase === "audience") {
-      if (!addressed(seat().character!.name, ctx.message.text)) return clerk(ctx, ctx.message.text);
+      if (!addressed(seat().character!.name, ctx.message.text) || courtClosed()) return clerk(ctx, ctx.message.text);
       seat().ready = false;
       const annal = seat().annals?.at(-1);
       if (annal) annal.settled = undefined; // the closing is talked over again; the next dismissal records the last word
@@ -1253,13 +1521,14 @@ export async function recover() {
   const resent = new Set<Seat>();
   for (const seat of state.seats)
     for (const annal of seat.annals ?? [])
-      if (annal.undelivered) {
+      // A letter in the held age waits for its hour with the rest (pacing): the clock sends it, never alone
+      if (annal.undelivered && !annal.held) {
         await tell(seat, [annal.heading, annal.story, annal.door, annal.question].filter(Boolean).join("\n\n"));
         annal.undelivered = undefined;
         resent.add(seat);
       }
   for (const chapter of state.chapters ?? [])
-    if (chapter.undelivered) {
+    if (chapter.undelivered && !chapter.held) {
       await broadcastHerald(chapter.text);
       chapter.undelivered = undefined;
     }
@@ -1267,7 +1536,8 @@ export async function recover() {
   // Died while the age was being played: it is played on, as if the courts had just risen (its close carries out any take held meanwhile)
   if (diedPassing && state.pendingRound && !state.pendingRound.urgent) {
     log("Taking up the age a restart cut short");
-    return maybeStartRound();
+    await maybeStartRound();
+    return void tick();
   }
   // Died while the letters were being written or sent: the courts are in session again, and a ruler whose letter never came is told so
   if (diedPassing) {
@@ -1277,9 +1547,13 @@ export async function recover() {
       if (!resent.has(seat) && seat.kind !== "agent") await tell(seat, "My letter for these years was lost on the road, Majesty - the realm ran on your standing wishes meanwhile. Ask me anything of these years, and /onward when you are ready.");
     }
     persist();
+    // A whole age's letters came this way (resent, or told lost): the clock counts on from now, or the closing time it had would close the new courts at once
+    if (!state.pendingRound?.urgent) await lettersArrived();
   }
   // A take held while time passed that a restart kept from being carried out: carried out now, after any letter resent above - once, as the switch clears it
   if (state.phase === "audience") await carryOutHeldTakes();
+  // The clock from its instants: a held age whose hour has passed goes out now, and a closing time passed during the restart closes the courts now
+  await tick();
 }
 
 await ensureGame();
