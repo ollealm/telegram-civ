@@ -19,6 +19,10 @@ export const DEFAULTS = {
 };
 /** The reminders, in minutes before the letters are due: one for now (Olle, 2026-11-27), kept in one place so a second can be added */
 export const REMINDERS = [60];
+/** The shortest court, in minutes: letters never open a court that is already closed or about to be. In fixed hours a set hour nearer than the lead and
+ *  this is passed over for the one after (the quick start ending at 19:40 before a 20:00 hour, a pace changed mid-game, letters that came very late);
+ *  a dynamic maximum must leave as much */
+export const SHORTEST_COURT = 60;
 
 /** The instant at this time of day on the day of `from`, local time */
 const atMinute = (from: number, minute: number, days = 0) => { const d = new Date(from); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + days); d.setMinutes(minute); return d.getTime(); };
@@ -43,10 +47,10 @@ export const inWindow = (t: number, [start, end]: [number, number]) => {
 
 /** The window's next opening strictly after this instant */
 export const nextOpening = (t: number, [start]: [number, number]) => { const today = atMinute(t, start); return today > t ? today : atMinute(t, start, 1); };
-/** When the next letters are due, counted from when the last arrived: the next set hour; or the maximum moved into the window, never past the window's
- *  next opening (the next day) */
+/** When the next letters are due, counted from when the last arrived: the next set hour that leaves a court of SHORTEST_COURT before it closes; or the
+ *  maximum moved into the window, never past the window's next opening (the next day) */
 export const dueAfter = (pace: Pace, lettersAt: number): number | undefined =>
-  pace.kind === "fixed" ? nextSetHour(lettersAt, pace.hours)
+  pace.kind === "fixed" ? nextSetHour(lettersAt + (pace.lead + SHORTEST_COURT) * MINUTE - 1, pace.hours)
     : pace.kind === "dynamic" ? (pace.max >= NEXT_DAY ? nextOpening(lettersAt, pace.window) : Math.min(inWindow(lettersAt + pace.max * MINUTE, pace.window), nextOpening(lettersAt, pace.window)))
       : undefined;
 /** When the finished age's letters go out: no sooner than the set hour, or the minimum moved into the window; at once if it is later than that.
@@ -103,7 +107,7 @@ export const parsePace = (kind: "fixed" | "dynamic", text: string, base: Pace): 
     const hours = [...new Set(times as number[])].sort((a, b) => a - b);
     if (!hours.length) return base.kind === "fixed" ? { pace: { ...base, lead: leadMinutes } } : { problem: "the hours (like 10:00 and 20:00)" };
     // Two hours closer than the lead and an hour would leave no court between them
-    if (hours.some((hour, at) => at > 0 && hour - hours[at - 1] < leadMinutes + 60) || (hours.length > 1 && hours[0] + 24 * 60 - hours.at(-1)! < leadMinutes + 60)) return { problem: "the hours: each must be at least the lead and an hour after the one before" };
+    if (hours.some((hour, at) => at > 0 && hour - hours[at - 1] < leadMinutes + SHORTEST_COURT) || (hours.length > 1 && hours[0] + 24 * 60 - hours.at(-1)! < leadMinutes + SHORTEST_COURT)) return { problem: "the hours: each must be at least the lead and an hour after the one before" };
     return { pace: { kind: "fixed", hours, lead: leadMinutes } };
   }
   const prior = base.kind === "dynamic" ? base : (DEFAULTS.dynamic as Extract<Pace, { kind: "dynamic" }>);
@@ -117,5 +121,6 @@ export const parsePace = (kind: "fixed" | "dynamic", text: string, base: Pace): 
   if (min === undefined || min < leadMinutes) return { problem: `the minimum (at least the lead, ${span(leadMinutes)}; like 2h)` };
   if (max === undefined || max > NEXT_DAY) return { problem: "the maximum (at most the next day; like 6h or next day)" };
   if (max < min) return { problem: "the maximum: it cannot be shorter than the minimum" };
+  if (max < leadMinutes + SHORTEST_COURT) return { problem: `the maximum: at least an hour more than the lead, so the court has time to sit (like ${span(leadMinutes + SHORTEST_COURT)} or more)` };
   return { pace: { kind: "dynamic", window, min, max, lead: leadMinutes } };
 };

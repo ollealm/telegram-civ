@@ -1890,6 +1890,11 @@ const CASES: Record<string, () => Promise<void>> = {
     check("W62 what cannot be read is named: a minimum under the lead, a maximum past the next day, an hour that is no hour", /the minimum/.test(pace.parsePace("dynamic", "min 10 min", pace.DEFAULTS.dynamic).problem ?? "")
       && /the maximum/.test(pace.parsePace("dynamic", "max 2 days", pace.DEFAULTS.dynamic).problem ?? "") && /the hours/.test(pace.parsePace("fixed", "noonish", pace.DEFAULTS.fixed).problem ?? "")
       && /the hours/.test(pace.parsePace("fixed", "10, 10:30", pace.DEFAULTS.fixed).problem ?? ""));
+    // A court is never opened already closed (review, 2026-11-27)
+    check("W62 fixed: letters at 19:40 (the quick start ending, a pace just changed) pass over 20:00 for 10:00 - the court would have closed at 19:30; at 18:30 the court still sits an hour, so 20:00",
+      pace.dueAfter(fixed, at(27, 19, 40)) === at(28, 10) && pace.dueAfter(fixed, at(27, 18, 30)) === at(27, 20) && pace.dueAfter(fixed, at(27, 18, 31)) === at(28, 10));
+    check("W62 dynamic: a maximum that leaves no hour of court is refused and named; an hour more than the lead is taken",
+      /the maximum/.test(pace.parsePace("dynamic", "min 30 min, max 45 min", pace.DEFAULTS.dynamic).problem ?? "") && pace.parsePace("dynamic", "min 30 min, max 1h30", pace.DEFAULTS.dynamic).pace !== undefined);
   },
   async W51() { // the court's close (2026-11-03): the whole bot runs here against a stand-in for Telegram and a stand-in advisor. A court the advisor
     // dismissed by its own call gets no loose-ends follow-up (a 600 BC list came after the closing, and the dismissal fired under it); a silent closing
