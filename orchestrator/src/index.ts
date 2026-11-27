@@ -659,6 +659,10 @@ function usageSummary() {
 
 /** Each advisor bot's name-changer, so that a new game can re-dress them all */
 const wearNames: (() => Promise<void>)[] = [];
+/** Every advisor bot takes the name its seat calls for now (a new game, and the regress) */
+export const wearAllNames = () => Promise.all(wearNames.map((wear) => wear?.()));
+/** What a seated bot is called until its ruler has chosen an advisor (Olle, 2026-11-27): a new game must not show the last game's advisor to a new player */
+const NEUTRAL_NAME = "The Ruler's Court";
 /** Each advisor bot's way of seating a chosen candidate, from the seat alone: a take held while time passed is carried out through it when the age is done */
 const advisorTakers: ((chosen: Candidate, held?: boolean) => Promise<void>)[] = [];
 
@@ -711,11 +715,13 @@ function setUpAdvisor(bot: Bot, index: number) {
 
   /** The chat carries the advisor's name, so the ruler always knows who is speaking. Telegram allows only a few renames a day, hence only when it changes. */
   const wearName = async () => {
-    // A bot with no ruler's seat goes back to a plain name; one whose ruler has no advisor yet keeps what it wears
+    // A bot with no ruler's seat goes back to a plain name, and so does one whose ruler has no advisor yet: the last advisor's name and face are
+    // not shown to whoever sits there next. The face goes with the name; the new advisor's portrait becomes the photo when it is painted
     const here = seatOf(index);
-    const wanted = here?.character ? `${here.character.name} · ${here.civ}`.slice(0, 64) : !here ? `Advisor ${index + 1} · no seat this game` : undefined;
-    if (!wanted || state.botNames?.[index] === wanted) return;
+    const wanted = here?.character ? `${here.character.name} · ${here.civ}`.slice(0, 64) : here ? NEUTRAL_NAME : `Advisor ${index + 1} · no seat this game`;
+    if (state.botNames?.[index] === wanted) return;
     await bot.api.setMyName(wanted).then(() => { (state.botNames ??= {})[index] = wanted; persist(); }).catch((error) => log("renaming the bot failed:", error.message));
+    if (!here?.character) await bot.api.removeMyProfilePhoto().catch((error) => log("taking down the bot's old portrait failed:", error.message));
   };
   wearNames[index] = wearName;
   /** One reply at a time per seat, so they stay in order. A job that fails is logged and the next one still runs. */
@@ -1423,7 +1429,7 @@ function setUpAdvisor(bot: Bot, index: number) {
       persist();
       await ctx.editMessageText(`So be it: a ${draft.size.toLowerCase()} world of ${MAP_TYPES[state.mapType ?? "Pangaea"]}, ${draft.humans} ruler${draft.humans === 1 ? "" : "s"}, ${state.aiCivs} rival peoples.`);
       for (const other of state.seats) await tell(other, "A new history is about to begin. Send /start to choose your people and assemble your court.");
-      for (const wear of wearNames) void wear?.();
+      void wearAllNames();
     });
   } else bot.command("newgame", (ctx) => ctx.reply("Only the ruler of the first seat may start a new game."));
 

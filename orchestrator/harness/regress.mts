@@ -1912,6 +1912,7 @@ const CASES: Record<string, () => Promise<void>> = {
     const edits: { id: number; text: string; buttons: boolean }[] = [];
     const order: string[] = []; // every message and picture sent, in the order Telegram got them: a picture by its file name
     const actions: string[] = []; // messages sent, edits and typing, in the order Telegram got them (button taps, 2026-11-08)
+    const renames: string[] = []; // each bot's new name, and "photo removed" when it takes its portrait down
     const queued: unknown[] = [];
     let updateId = 1;
     const telegram = createServer((request, response) => {
@@ -1938,6 +1939,8 @@ const CASES: Record<string, () => Promise<void>> = {
         if (method === "editMessageReplyMarkup") actions.push(`buttons off ${params.message_id}`);
         if (method === "sendChatAction") actions.push("typing");
         if (method === "setMyCommands") menus.push(params.commands as { command: string }[]);
+        if (method === "setMyName") renames.push(String(params.name));
+        if (method === "removeMyProfilePhoto") renames.push("photo removed");
         if (method.startsWith("send")) return reply({ message_id: sent.length, date: Math.floor(Date.now() / 1000), chat: { id: Number(params.chat_id), type: "private" } });
         return reply(true);
       });
@@ -2621,6 +2624,19 @@ const CASES: Record<string, () => Promise<void>> = {
         bots.standInForClock(undefined);
         Object.assign(state, { pace: undefined, paceNext: undefined, quickLeft: undefined, clock: undefined, held: undefined, heraldChats: savedChats, phase: "audience" });
         Object.assign(seat, { ready: false, dismissed: false, matters: undefined, remindedFor: undefined, closing: undefined });
+      }
+      // A seat with no advisor yet, as every seat is when a new game is made: the bot takes a neutral name and takes the old portrait down, and wears
+      // the advisor's name again once there is one (Olle, 2026-11-27: the last game's advisor is not shown to a new player)
+      {
+        const worn = seat.character;
+        const beforeR = renames.length;
+        seat.character = undefined;
+        await bots.wearAllNames();
+        const neutral = renames.slice(beforeR);
+        seat.character = worn;
+        await bots.wearAllNames();
+        check("W51 a seat with no advisor yet: the bot is renamed The Ruler's Court and its portrait taken down; with an advisor it wears the name again and keeps its photo",
+          neutral.join("|") === "The Ruler's Court|photo removed" && renames.slice(beforeR + 2).join("|") === `${worn.name} · ${seat.civ}`, JSON.stringify(renames.slice(beforeR)));
       }
       // While time passes: the card and three candidates all the same (Olle, 2026-11-08: /advisors does not speak to the advisor); only a Take waits
       state.phase = "passing";
