@@ -7,7 +7,7 @@ LLM advisors play Unciv; humans rule through Telegram and never touch the game.
 - `data/` - live game save and state (not tracked).
 - `.env` - bot tokens and settings (not tracked).
 
-Run both with `./start.sh` (needs JDK 21 at `/opt/homebrew/opt/openjdk@21`, Node 22, and a logged-in `claude` CLI).
+Run both with `./start.sh` (needs JDK 21 - Homebrew's `openjdk@21` on macOS; elsewhere `JAVA_HOME`, mise's `java@temurin-21` or a `java` on the PATH - Node 22, and a logged-in `claude` CLI; on Linux also ImageMagick's `magick`). To keep the game up across reboots on a Linux host, see `ops/telegram-civ.service`.
 To rebuild `unciv/` from scratch: clone upstream at the commit above and `git apply ../patches/ruler.patch`.
 
 ## Setup

@@ -64,7 +64,7 @@ async function start(fixture: string, fault = "", dir?: string, edit?: SaveEdit)
   if (edit) editSave(at, edit);
   const log = join(at, "host-run.log");
   const out = openSync(log, "a");
-  const proc = spawn("/bin/zsh", [HOST_SH, at, String(PORT)], { env: { ...process.env, RULER_FAULT: fault }, stdio: ["ignore", out, out] });
+  const proc = spawn("/bin/bash", [HOST_SH, at, String(PORT)], { env: { ...process.env, RULER_FAULT: fault }, stdio: ["ignore", out, out] });
   const exited = new Promise<number | null>((done) => proc.on("exit", (code) => done(code)));
   for (let i = 0; i < 120; i++) { try { if ((await fetch(BASE + "/state")).ok) return { dir: at, proc, exited, log }; } catch { /* not up yet */ } await sleep(1000); }
   proc.kill("SIGTERM");
@@ -1735,7 +1735,7 @@ const CASES: Record<string, () => Promise<void>> = {
     // The engine's own figures, for each realm and the three cities its block names
     const classpath = readFileSync(join(HOST_SH, "../data/classpath.txt"), "utf8").trim().split(":").filter((entry) => existsSync(entry)).join(":");
     const engine = (name: string, cities: string[]) => {
-      const out = execFileSync("/opt/homebrew/opt/openjdk@21/bin/jshell", ["--class-path", classpath, resolve("harness/mood-engine.jsh")],
+      const out = execFileSync(join(execFileSync("/bin/bash", [HOST_SH, "--java-home"], { encoding: "utf8" }).trim(), "bin/jshell"), ["--class-path", classpath, resolve("harness/mood-engine.jsh")],
         { cwd: join(HOST_SH, "../unciv/android/assets"), env: { ...process.env, SAVE: save, CIV: name, CITIES: cities.join(",") }, encoding: "utf8", timeout: 120_000 });
       const value = (key: string) => Number(new RegExp(`^${key} (-?\\d+)`, "m").exec(out)?.[1]);
       return { now: value("now"), one: value("one"), two: value("two"), out,

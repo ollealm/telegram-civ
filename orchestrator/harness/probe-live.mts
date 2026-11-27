@@ -26,7 +26,7 @@ copyFileSync(join(ROOT, "data/classpath.txt"), join(root, "data/classpath.txt"))
 for (const entry of readdirSync(join(ROOT, "unciv/android/assets"))) if (entry !== "SaveFiles") symlinkSync(join(ROOT, "unciv/android/assets", entry), join(assets, entry));
 for (const file of ["save.unciv", "host.json", "orchestrator.json"]) if (existsSync(join(LIVE, file))) copyFileSync(join(LIVE, file), join(data, file));
 
-const host = spawn("/bin/zsh", [join(root, "host.sh"), data, String(PORT)], { stdio: ["ignore", "ignore", "pipe"] });
+const host = spawn("/bin/bash", [join(root, "host.sh"), data, String(PORT)], { stdio: ["ignore", "ignore", "pipe"] });
 let hostErr = ""; host.stderr.on("data", (chunk) => (hostErr += chunk));
 const stop = () => { if (host.exitCode === null) host.kill("SIGTERM"); };
 process.on("exit", stop);

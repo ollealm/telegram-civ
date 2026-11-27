@@ -1,7 +1,16 @@
-#!/bin/zsh
+#!/bin/bash
 # Runs one RulerHost with plain java. Usage: host.sh <dataDir> [port]   (rebuild first with: host.sh --build)
-cd "${0:A:h}"
-export JAVA_HOME=/opt/homebrew/opt/openjdk@21
+# Plain bash, so it runs the same on macOS and Linux (the always-on Linux host has no zsh). host.sh --java-home prints the JDK it uses.
+cd "$(dirname "$0")" || exit 1
+# JDK 21: Homebrew's on macOS as before; elsewhere JAVA_HOME if it is set, else mise's temurin-21, else the java on the PATH
+if [[ -x /opt/homebrew/opt/openjdk@21/bin/java ]]; then export JAVA_HOME=/opt/homebrew/opt/openjdk@21
+elif [[ -z "$JAVA_HOME" ]]; then
+  found=$(mise where java@temurin-21 2>/dev/null) || found=""
+  [[ -n "$found" ]] || { found=$(command -v java) && found=$(cd "$(dirname "$(readlink -f "$found")")/.." && pwd); }
+  [[ -n "$found" && -x "$found/bin/java" ]] || { echo "host.sh: no JDK 21 found - set JAVA_HOME"; exit 1; }
+  export JAVA_HOME="$found"
+fi
+[[ "$1" == "--java-home" ]] && { echo "$JAVA_HOME"; exit 0; }
 if [[ "$1" == "--build" || ! -s data/classpath.txt ]]; then
   mkdir -p data
   # A failed compile fails the build (2026-11-08: stderr went to /dev/null and the script exited 0 on a Kotlin error)
@@ -17,7 +26,8 @@ mkdir -p "$DATA"
 # gradle builds under unciv/ is copied - core.jar included - while the library jars in the gradle cache never change.
 SNAP="$DATA/classes"; rm -rf "$SNAP"; mkdir -p "$SNAP"
 CP=""; n=0
-for entry in ${(s.:.)"$(cat data/classpath.txt)"}; do
+IFS=: read -r -a entries < data/classpath.txt
+for entry in "${entries[@]}"; do
   if [[ "$entry" == */unciv/*/build/* ]]; then
     # A build directory that does not exist yet stays off the classpath: if a later build made it, the host would load from it live
     [[ -e "$entry" ]] || continue
