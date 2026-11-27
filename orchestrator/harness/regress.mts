@@ -1634,6 +1634,29 @@ const CASES: Record<string, () => Promise<void>> = {
       hostApi.age = async () => { throw new Error("planted /age failure"); };
       const second = await run();
       check("W57 a failed /age: the emergency letter still goes, without an age, and the failure is logged", second.dispatched.length === 1 && second.dispatched[0].age === undefined && second.logged.some((line) => line.startsWith(`the age summary for ${ours} failed: planted /age failure`)), second.logged.filter((line) => /age summary/.test(line)).join(" | "));
+      // After the court has closed (pacing, 2026-11-27, point 1): an emergency is not put to the ruler - the advisor writes its emergency letter, settles it
+      // as after a bare /onward, the age plays on to its end, and the age's letter is written with what came up and what was done in its notes
+      hostApi.age = realAge;
+      let stops = 0;
+      hostApi.advance = async (...args: unknown[]) => { const result = await realAdvance(...args); return stops++ === 0 ? { ...result, stoppedEarly: `${other} has declared war on ${ours}!`, declaredBy: other } : result; };
+      state.phase = "audience"; state.pendingRound = undefined; state.seats[0].ready = true; state.seats[0].annals = [];
+      const prompts: string[] = [];
+      agents.standInForModels((asked) => { prompts.push(asked.prompt); return { text: "Stand-in.", data: { summons: "The age is done, Majesty.", dispatch: "The enemy marched and was met.", question: "Do we fight?", door: "Do we hold?", road: "Hold.", agenda: [], journal: "War came.", image: null } }; });
+      const settled: string[] = [];
+      const third = { dispatched: [] as any[], logged: [] as string[] };
+      const before = (await get("/state")).json as { turn: number };
+      await playRound(state.seats, { working: (_seat, work) => work, dispatch: async (_seat, dispatch) => { third.dispatched.push(dispatch); }, notice: async () => {}, chronicle: async () => {}, log: (...args) => third.logged.push(args.join(" ")),
+        closed: () => true, settle: async (seat, dispatch, news) => { settled.push(`${seat.civ}: ${news} | ${dispatch.text}`); return "We met them at the river."; } });
+      const after = (await get("/state")).json as { turn: number };
+      const annal = state.seats[0].annals!.find((each: any) => each.urgent);
+      check("W57 an emergency after the court closed: settled once by the advisor from its emergency letter, no emergency letter sent, and the age played on to its end with its letter",
+        settled.length === 1 && settled[0].includes("has declared war") && settled[0].includes("The enemy marched") && !third.dispatched.some((each) => /^Emergency council/.test(each.heading ?? "")) && third.dispatched.length === 1
+        && state.pendingRound === undefined && after.turn > before.turn + 1 && third.logged.some((line) => line.startsWith("Emergency after the court closed")), JSON.stringify({ settled, dispatched: third.dispatched.map((each) => each.heading), turns: [before.turn, after.turn], log: third.logged.slice(-3) }));
+      check("W57 the age's letter is written from notes that tell what came up and what the advisor did; the saga's annal keeps it, never sent alone",
+        prompts.some((prompt) => /an emergency after the court had closed, so the ruler was not asked: .+ has declared war on .+\. War came\. What I did: We met them at the river\./.test(prompt))
+        && !!annal && annal.settled === "We met them at the river." && !annal.undelivered, JSON.stringify(annal));
+      check("W57 the settlement's instructions: the ruler cannot be asked, the way forward recommended or the will's, applied, and told in the age's letter",
+        readFileSync("src/index.ts", "utf8").includes("[An emergency has come up after the court closed, so the ruler cannot be asked: ${news.replace(/[.!]+$/, \"\")}. This is the emergency letter you would have sent:") && readFileSync("src/index.ts", "utf8").includes("closed: courtClosed,"));
     } finally {
       hostApi.advance = realAdvance; hostApi.age = realAge;
       state.pendingRound = undefined; state.ageStarts = undefined; state.phase = "audience"; // what the stopped rounds left, not for the next case
@@ -1822,6 +1845,56 @@ const CASES: Record<string, () => Promise<void>> = {
     check("W61 the deal's end passes and no proposal goes out", !(greece?.dealsInForce ?? []).some((deal) => /Open Borders/.test(deal)) && sent.length === 0
         && !((after.standingOrders?.awaiting ?? []) as string[]).some((line) => /^Our proposal to Greece .*Open Borders/.test(line)), JSON.stringify({ deals: greece?.dealsInForce, sent }));
     await stop(host);
+  },
+  async W62() { // the pace (2026-11-27, brief data/briefs/pacing-2026-11-27.md): the clock's arithmetic on the brief's own examples, in the machine's zone,
+    // and the setup's forgiving reading. No host, no model
+    const pace = await import("../src/pace.ts");
+    const at = (day: number, h: number, m = 0) => new Date(2026, 10, day, h, m).getTime();
+    const t = pace.clockTime;
+    const fixed = { kind: "fixed", hours: [600, 1200], lead: 30 } as const;
+    const due1 = pace.dueAfter(fixed, at(27, 10))!;
+    check("W62 fixed 10:00 and 20:00: letters at 10:00, the last ruler done at 13:00 - the years pass, the letters are held to 20:00", t(due1) === "20:00" && pace.deliveryAt(fixed, at(27, 10), at(27, 13)) === at(27, 20), `${t(due1)}`);
+    check("W62 fixed: one ruler stays in court - the reminder 19:00, the court closes 19:30, the letters still 20:00", t(pace.remindersAt(due1)[0]) === "19:00" && t(pace.closeAt(fixed, due1)) === "19:30");
+    const due2 = pace.dueAfter(fixed, at(27, 20))!;
+    check("W62 fixed: after the 20:00 letters, the next reminder 09:00 and closing 09:30, letters 10:00 the next day", due2 === at(28, 10) && t(pace.remindersAt(due2)[0]) === "09:00" && t(pace.closeAt(fixed, due2)) === "09:30");
+    check("W62 fixed: letters that came late (20:10) still count to the next set hour; an age finished after its hour goes at once", pace.dueAfter(fixed, at(27, 20, 10)) === at(28, 10) && pace.deliveryAt(fixed, at(27, 10), at(27, 20, 5)) === at(27, 20, 5));
+    const dyn = { kind: "dynamic", window: [600, 1320], min: 120, max: 360, lead: 30 } as const;
+    check("W62 dynamic 10-22, min 2 h, max 6 h: letters 12:00, all ready 12:40 - the years pass at once, the letters arrive 14:00", pace.deliveryAt(dyn, at(27, 12), at(27, 12, 40)) === at(27, 14));
+    check("W62 dynamic: letters 14:00, the last ruler ready 17:00, the age done about 17:30 - the letters then", pace.deliveryAt(dyn, at(27, 14), at(27, 17, 30)) === at(27, 17, 30));
+    const due3 = pace.dueAfter(dyn, at(27, 17, 30))!;
+    check("W62 dynamic: letters 17:30, one ruler away - the maximum runs out 23:30, outside the window, so the letters are due 10:00; reminder 09:00, closing 09:30",
+      due3 === at(28, 10) && t(pace.remindersAt(due3)[0]) === "09:00" && t(pace.closeAt(dyn, due3)) === "09:30", t(due3));
+    check("W62 dynamic: letters 21:30, all ready 21:45 - the minimum runs out 23:30, so the letters arrive 10:00", pace.deliveryAt(dyn, at(27, 21, 30), at(27, 21, 45)) === at(28, 10));
+    check("W62 dynamic: no letter leaves the window - an age finished at 22:10 waits for 10:00; one inside it goes at once", pace.deliveryAt(dyn, at(27, 14), at(27, 22, 10)) === at(28, 10) && pace.deliveryAt(dyn, at(27, 14), at(27, 21, 59)) === at(27, 21, 59));
+    const night = { kind: "dynamic", window: [1200, 120], min: 30, max: 1440, lead: 30 } as const;
+    check("W62 a window past midnight (20:00 to 02:00): 01:00 is inside, 03:00 waits for 20:00", pace.inWindow(at(28, 1), night.window) === at(28, 1) && pace.inWindow(at(28, 3), night.window) === at(28, 20));
+    // "The next day" (Olle, 2026-11-27): the window's next opening - the default maximum, and the ceiling of any typed one
+    const nextDay = { kind: "dynamic", window: [600, 1320], min: 120, max: pace.NEXT_DAY, lead: 30 } as const;
+    const due4 = pace.dueAfter(nextDay, at(27, 21, 30))!;
+    check("W62 the next day: letters at 21:30 are due 10:00 the next day - reminder 09:00, closing 09:30; letters at 12:00 too", due4 === at(28, 10) && t(pace.remindersAt(due4)[0]) === "09:00" && t(pace.closeAt(nextDay, due4)) === "09:30"
+      && pace.dueAfter(nextDay, at(27, 12)) === at(28, 10), t(due4));
+    check("W62 the next day: letters at the opening itself have until the next day's opening", pace.dueAfter(nextDay, at(27, 10)) === at(28, 10) && pace.dueAfter(nextDay, at(27, 10, 0) + 250) === at(28, 10));
+    check("W62 a typed maximum past the next opening is cut to it: 23 hours after 12:00 would be 11:00, the letters are due 10:00", pace.dueAfter({ ...nextDay, max: 23 * 60 }, at(27, 12)) === at(28, 10));
+    check("W62 the minimum never holds the letters past their due time", pace.deliveryAt({ ...nextDay, min: 23 * 60 }, at(27, 12), at(27, 12, 30)) === at(28, 10));
+    check("W62 the maximum's default is the next day; no clock delivers at once", (pace.DEFAULTS.dynamic as any).max === pace.NEXT_DAY && pace.deliveryAt({ kind: "none" }, at(27, 10), at(27, 11)) === at(27, 11) && pace.dueAfter({ kind: "none" }, at(27, 10)) === undefined);
+    check("W62 one reminder, an hour before, kept in one place", JSON.stringify(pace.REMINDERS) === "[60]");
+    // The setup reads forgivingly and says back what it understood
+    check("W62 times and spans read forgivingly: 10, 10:00, 9.30; 2h, 30 min, 1h30, 90, next day", pace.parseTimeOfDay("10") === 600 && pace.parseTimeOfDay("10:00") === 600 && pace.parseTimeOfDay("9.30") === 570
+      && pace.parseSpan("2h") === 120 && pace.parseSpan("30 min") === 30 && pace.parseSpan("1h30") === 90 && pace.parseSpan("90") === 90 && pace.parseSpan("next day") === 1440 && pace.parseSpan("2 hours") === 120);
+    const f = pace.parsePace("fixed", "10 and 20, lead 20 min", pace.DEFAULTS.fixed);
+    check("W62 fixed typed: \"10 and 20, lead 20 min\" - said back", pace.describePace(f.pace!) === "Fixed hours: the letters come at 10:00 and 20:00, and the courts close 20 minutes before.", JSON.stringify(f));
+    const d = pace.parsePace("dynamic", "9 to 23, min 1h, max 6h", pace.DEFAULTS.dynamic);
+    check("W62 dynamic typed: \"9 to 23, min 1h, max 6h\" - said back, the lead kept", pace.describePace(d.pace!) === "Dynamic: letters between 09:00 and 23:00, at least 1 hour apart and at most 6 hours; the courts close 30 minutes before the letters are due.", JSON.stringify(d));
+    check("W62 the defaults said back: fixed 10:00; dynamic 10 to 22, 2 hours, the next day, lead 30", pace.describePace(pace.DEFAULTS.fixed) === "Fixed hours: the letters come at 10:00, and the courts close 30 minutes before."
+      && pace.describePace(pace.DEFAULTS.dynamic) === "Dynamic: letters between 10:00 and 22:00, at least 2 hours apart and at most the next day; the courts close 30 minutes before the letters are due.");
+    check("W62 what cannot be read is named: a minimum under the lead, a maximum past the next day, an hour that is no hour", /the minimum/.test(pace.parsePace("dynamic", "min 10 min", pace.DEFAULTS.dynamic).problem ?? "")
+      && /the maximum/.test(pace.parsePace("dynamic", "max 2 days", pace.DEFAULTS.dynamic).problem ?? "") && /the hours/.test(pace.parsePace("fixed", "noonish", pace.DEFAULTS.fixed).problem ?? "")
+      && /the hours/.test(pace.parsePace("fixed", "10, 10:30", pace.DEFAULTS.fixed).problem ?? ""));
+    // A court is never opened already closed (review, 2026-11-27)
+    check("W62 fixed: letters at 19:40 (the quick start ending, a pace just changed) pass over 20:00 for 10:00 - the court would have closed at 19:30; at 18:30 the court still sits an hour, so 20:00",
+      pace.dueAfter(fixed, at(27, 19, 40)) === at(28, 10) && pace.dueAfter(fixed, at(27, 18, 30)) === at(27, 20) && pace.dueAfter(fixed, at(27, 18, 31)) === at(28, 10));
+    check("W62 dynamic: a maximum that leaves no hour of court is refused and named; an hour more than the lead is taken",
+      /the maximum/.test(pace.parsePace("dynamic", "min 30 min, max 45 min", pace.DEFAULTS.dynamic).problem ?? "") && pace.parsePace("dynamic", "min 30 min, max 1h30", pace.DEFAULTS.dynamic).pace !== undefined);
   },
   async W51() { // the court's close (2026-11-03): the whole bot runs here against a stand-in for Telegram and a stand-in advisor. A court the advisor
     // dismissed by its own call gets no loose-ends follow-up (a 600 BC list came after the closing, and the dismissal fired under it); a silent closing
@@ -2397,6 +2470,157 @@ const CASES: Record<string, () => Promise<void>> = {
       } finally {
         bots.standInForPainter(undefined);
         for (const each of held) each.resolve(null);
+      }
+      // The clock (pacing, 2026-11-27, brief data/briefs/pacing-2026-11-27.md): a planted now and no timer - the case calls tick() itself. Fixed hours 10:00
+      // and 20:00, lead 30 min; our seat in court, the other seat (no bot) never closed by it, so no round starts behind the dismissals
+      const store = await import("../src/store.ts");
+      const H = (h: number, m = 0, day = 27) => new Date(2026, 10, day, h, m).getTime();
+      let now = H(18);
+      bots.standInForClock(() => now);
+      const savedChats = state.heraldChats;
+      try {
+        Object.assign(seat, { ready: false, dismissed: false, matters: undefined, remindedFor: undefined, floor: undefined, closing: undefined });
+        state.phase = "audience";
+        state.pace = { kind: "fixed", hours: [600, 1200], lead: 30 }; state.quickLeft = 0; state.paceNext = undefined;
+        state.clock = { lettersAt: H(10), dueAt: H(20) };
+        const REMINDER = `${seat.clerk.name}, ${seat.clerk.title}: the court closes at 19:30, Majesty, and the letters of the coming years arrive at 20:00.`;
+        const beforeC1 = sent.length;
+        await bots.tick();
+        const atSix = sent.length;
+        now = H(19); await bots.tick(); await bots.tick();
+        check("W51 clock: nothing at 18:00; at 19:00 one plain line from the clerk with the closing time and the letters' time, once", atSix === beforeC1 && JSON.stringify(sent.slice(beforeC1)) === JSON.stringify([REMINDER]) && seat.remindedFor === H(20), JSON.stringify(sent.slice(beforeC1)));
+        seat.remindedFor = undefined; seat.ready = true;
+        const beforeC1b = sent.length;
+        await bots.tick();
+        check("W51 clock: a ruler whose court has risen gets no reminder", sent.length === beforeC1b && seat.remindedFor === undefined);
+        seat.ready = false; seat.remindedFor = H(20);
+        const status = await (async () => { const before = sent.length; say("/status"); await until(() => sent.length > before); return sent.at(-1)!; })();
+        check("W51 /status: the closing time and the letters' time, in clock times", status.endsWith(" The court closes at 19:30; the letters arrive at 20:00."), status);
+        // At the closing time the court still sitting is dismissed by the clock as by a bare /onward: its open question settled by the silent pass, the ruler told the court has closed
+        plant("Granary or walls, Majesty?");
+        const beforeC3 = { sent: sent.length, calls: calls.length };
+        now = H(19, 30);
+        await bots.tick();
+        await until(() => seat.ready && sent.slice(beforeC3.sent).includes("The court has closed, Majesty: the letters of the coming years arrive at 20:00."));
+        check("W51 clock: at 19:30 the court is dismissed as by a bare /onward - the silent pass settles the open question, its word and the closing line reach the ruler",
+          seat.ready && calls.slice(beforeC3.calls).some((each) => /dismisses the court without another word/.test(each.said)) && sent.slice(beforeC3.sent).includes("I went with the granary, for the winter.")
+          && sent.slice(beforeC3.sent).includes("The court has closed, Majesty: the letters of the coming years arrive at 20:00."), JSON.stringify(sent.slice(beforeC3.sent)));
+        // After the closing time the advisor's name does not reopen the court: the clerk answers, and knows when the news comes
+        const beforeC4 = seen.length;
+        say(`${seat.character.name.split(" ")[0]}, one more thing before the years pass.`);
+        await until(() => seen.length > beforeC4);
+        await sleep(300);
+        check("W51 clock: after the closing a word by the advisor's name reopens nothing - the clerk's, told the court has closed and when the letters come",
+          seat.ready && seen[beforeC4]?.role === "clerk" && seen[beforeC4].system.includes("The court has closed for this age: the letters of the coming years arrive at 20:00, and it does not reopen before them."), seen[beforeC4]?.role);
+        // The held age: written as files beside the state, the letter's annal and the chapter marked held; nothing goes before its hour
+        state.phase = "passing"; seat.ready = false; state.heraldChats = [5555];
+        const PNG = Buffer.from("png");
+        seat.annals.push({ years: "AD 1000 to AD 1100", heading: "AD 1100 - come to court.", story: "Held story.", undelivered: true });
+        const heldAnnal = seat.annals.at(-1);
+        (state.chapters ??= []).push({ years: "AD 1000 to AD 1100", text: "The held chapter.", undelivered: true });
+        const heldChapter = state.chapters.at(-1)!;
+        const age = () => ({ chapters: [{ chapter: "The held chapter.", record: heldChapter, pictures: [{ picture: { turn: 1, year: "AD 1100", for: "chronicle", caption: "A view\n\nIt rained.", description: "", note: "" }, png: PNG }] }],
+          letters: [{ seat, annal: heldAnnal, letter: "AD 1100 - come to court.\n\nHeld story.", caption: "A scene", scene: Promise.resolve(PNG), marches: Promise.resolve(null), painted: Promise.resolve(PNG) }] });
+        state.held = await bots.holdAge(age().chapters as any, age().letters as any, H(20));
+        store.persist();
+        const onDisk = JSON.parse(readFileSync(process.env.RULER_STATE_FILE!, "utf8"));
+        check("W51 held age: on disk - its order, the pictures as files beside the state, the annal and chapter marked held",
+          onDisk.held?.at === H(20) && onDisk.held.chapters[0].pictures.length === 1 && existsSync(join(store.HELD_DIR, onDisk.held.letters[0].scene)) && existsSync(join(store.HELD_DIR, onDisk.held.letters[0].painted)) && !onDisk.held.letters[0].marches
+          && heldAnnal.held === true && heldChapter.held === true, JSON.stringify(onDisk.held));
+        now = H(19, 45);
+        const beforeH = { order: order.length, seen: seen.length };
+        await bots.tick();
+        say("What news, then?");
+        await until(() => seen.length > beforeH.seen);
+        await sleep(300);
+        check("W51 held age: nothing before 20:00, and a word meanwhile is the clerk's, who says the court has risen and the news comes at 20:00",
+          order.slice(beforeH.order).every((each) => !/Held story|held chapter/.test(each)) && seen[beforeH.seen]?.role === "clerk" && seen[beforeH.seen].system.includes("the advisor's letter and the chronicle come at 20:00"), JSON.stringify(order.slice(beforeH.order)));
+        // A restart while it is held: the recovery does not send its letter or chapter alone, and keeps it for its hour
+        const beforeR = order.length;
+        await bots.recover();
+        check("W51 held age: a restart before its hour resends nothing alone and keeps it", order.length === beforeR && !!state.held && state.phase === "passing", JSON.stringify(order.slice(beforeR)));
+        now = H(20);
+        const beforeD = order.length;
+        await bots.tick();
+        check("W51 held age at 20:00: the chapter and its picture, then the letter with its scene and map; the package and its files gone; the courts open",
+          JSON.stringify(order.slice(beforeD).filter((each) => each !== DISMISSED && !/^Round to/.test(each))) === JSON.stringify(["The held chapter.", "scene.png", "AD 1100 - come to court.\n\nHeld story.", "scene.png", "map.png"])
+          && state.held === undefined && !existsSync(store.HELD_DIR) && state.phase === "audience" && !heldAnnal.undelivered && !heldAnnal.held && !heldChapter.undelivered, JSON.stringify(order.slice(beforeD)));
+        check("W51 held age delivered: the clock counts on from the letters - due 10:00 the next day", state.clock?.lettersAt === H(20) && state.clock?.dueAt === H(10, 0, 28), JSON.stringify(state.clock));
+        // A restart past a deadline: the court still sitting at 09:45 is closed by the recovery at once
+        Object.assign(seat, { ready: false, dismissed: false, matters: undefined, remindedFor: undefined });
+        plant("Granary or walls, Majesty?");
+        now = H(9, 45, 28);
+        const beforeP = sent.length;
+        await bots.recover();
+        await until(() => seat.ready && sent.slice(beforeP).some((each) => each.startsWith("The court has closed")));
+        check("W51 clock: a restart past the closing time closes the court at once", seat.ready && sent.slice(beforeP).includes("The court has closed, Majesty: the letters of the coming years arrive at 10:00."), JSON.stringify(sent.slice(beforeP)));
+        // An emergency audience is a court like any: at the closing time it too is dismissed by the clock, its question settled by the silent pass
+        Object.assign(seat, { ready: false, dismissed: false, matters: undefined, remindedFor: undefined });
+        state.clock = { lettersAt: H(10, 0, 28), dueAt: H(20, 0, 28) };
+        seat.annals.push({ years: "AD 1150", heading: "Emergency council, AD 1150: war.", story: "War is upon us.", question: "Do we fight?\n\n/onward", urgent: true });
+        remember(seat, { from: "advisor", text: "War is upon us.\n\nDo we fight?\n\n/onward", letter: true });
+        const beforeE = { sent: sent.length, calls: calls.length };
+        now = H(19, 30, 28);
+        await bots.tick();
+        await until(() => seat.ready && sent.slice(beforeE.sent).some((each) => each.startsWith("The court has closed")));
+        check("W51 clock: an emergency audience still sitting at the closing time is dismissed by the clock, its question settled as after a bare /onward",
+          seat.ready && calls.slice(beforeE.calls).some((each) => /dismisses the court without another word/.test(each.said)) && sent.slice(beforeE.sent).includes("The court has closed, Majesty: the letters of the coming years arrive at 20:00."), JSON.stringify(sent.slice(beforeE.sent)));
+        check("W51 an emergency letter is never held: only a whole age waits for its hour", /if \(!emergency && clocked\(\)\) \{/.test(readFileSync("src/index.ts", "utf8")));
+        // The window holds letters overnight (dynamic 10-22, min 2 h): all ready 21:45 after letters at 21:30 - held to 10:00, not sent at 23:00
+        state.pace = { kind: "dynamic", window: [600, 1320], min: 120, max: 1440, lead: 30 };
+        state.clock = { lettersAt: H(21, 30), dueAt: H(21, 30, 28) };
+        state.phase = "passing";
+        seat.annals.push({ years: "AD 1100 to AD 1200", heading: "AD 1200 - come to court.", story: "Night story.", undelivered: true });
+        const nightAnnal = seat.annals.at(-1);
+        const pace = await import("../src/pace.ts");
+        state.held = await bots.holdAge([], [{ seat, annal: nightAnnal, letter: "AD 1200 - come to court.\n\nNight story.", scene: Promise.resolve(null), marches: Promise.resolve(null), painted: Promise.resolve(null) }] as any, pace.deliveryAt(state.pace, state.clock.lettersAt, H(21, 45)));
+        now = H(23);
+        const beforeN = order.length;
+        await bots.tick();
+        const atEleven = order.length;
+        now = H(10, 0, 28);
+        await bots.tick();
+        check("W51 the window holds the letters overnight: due 10:00, nothing at 23:00, sent at 10:00", state.held === undefined && atEleven === beforeN && order.slice(atEleven).includes("AD 1200 - come to court.\n\nNight story."), JSON.stringify(order.slice(beforeN)));
+        // A pace change mid-game by the first seat: the kind by button, others typed, said back, confirmed - from the next age
+        const reply = async (act: () => void) => { const before = sent.length; act(); await until(() => sent.length > before); await sleep(200); return { at: sent.length - 1, text: sent.at(-1)! }; };
+        const paceAsked = await reply(() => say("/pace"));
+        const fixedShown = await reply(() => tap("ng:pace:fixed", shownAt(paceAsked.at)));
+        const unread = await reply(() => say("noonish"));
+        const understood = await reply(() => say("10 and 20"));
+        check("W51 /pace: the defaults in one message with a button, the typed hours said back as understood, what cannot be read named",
+          fixedShown.text.startsWith("Fixed hours: the letters come at 10:00, and the courts close 30 minutes before.") && buttons(markups[fixedShown.at] as any).join() === "Keep these"
+          && unread.text.startsWith("I could not read the hours") && understood.text.startsWith("Understood. Fixed hours: the letters come at 10:00 and 20:00, and the courts close 30 minutes before."), JSON.stringify([fixedShown.text, unread.text, understood.text]));
+        const confirm = await reply(() => tap("ng:pacekeep", shownAt(understood.at)));
+        await reply(() => tap("ng:paceset", shownAt(confirm.at)));
+        const setBack = edits.at(-1)?.text ?? "";
+        check("W51 /pace confirmed: kept for the next age, said back with when it begins, the present pace unchanged until then", confirm.text.startsWith("From the next age: Fixed hours: the letters come at 10:00 and 20:00") && state.paceNext?.kind === "fixed" && state.pace.kind === "dynamic"
+          && setBack.includes("It begins with the next letters, due at 10:00; the other rulers are told then."), setBack);
+        now = H(12, 0, 28);
+        await bots.lettersArrived();
+        check("W51 the next letters: the new pace takes effect and the clock counts from them - due 20:00", state.pace.kind === "fixed" && state.paceNext === undefined && state.clock?.dueAt === H(20, 0, 28), JSON.stringify(state.clock));
+        // The quick start: the first ages run without a clock; when it ends the pace begins from those letters
+        state.quickLeft = 2;
+        await bots.lettersArrived();
+        const midQuick = { left: state.quickLeft, clock: state.clock };
+        now = H(13, 0, 28);
+        await bots.lettersArrived();
+        check("W51 quick start: no clock while it lasts; when it ends the next letters wait for the next set hour", midQuick.left === 1 && midQuick.clock === undefined && state.quickLeft === 0 && state.clock?.dueAt === H(20, 0, 28), JSON.stringify({ midQuick, clock: state.clock }));
+        // The setup's pace step, from /newgame: the kinds, the defaults kept by a button, the quick start, the summary with the zone - cancelled at the end
+        const asked = await reply(() => say("/newgame"));
+        for (const data of ["ng:humans:1", "ng:agents:0", "ng:ai:0", "ng:size:Small", "ng:maptype:Pangaea", "ng:wonders:Everyone"]) { tap(data); await sleep(250); }
+        await until(() => edits.some((each) => each.text.startsWith("How should time pass?")));
+        const dynShown = await reply(() => tap("ng:pace:dynamic"));
+        const quickAsked = await reply(() => tap("ng:pacekeep", shownAt(dynShown.at)));
+        const summary = await reply(() => say("4"));
+        check("W51 /newgame's pace step: dynamic's defaults with a keep button, the quick start asked (3 the usual), the summary with the pace, the quick start and the zone",
+          !!asked && dynShown.text.startsWith("Dynamic: letters between 10:00 and 22:00, at least 2 hours apart and at most the next day") && buttons(markups[quickAsked.at] as any).join() === "0,3 (the usual),5"
+          && summary.text.includes("Dynamic: letters between 10:00 and 22:00") && summary.text.includes("A quick start: the first 4 ages run without a clock, then the pace begins.") && summary.text.includes(` The clock is ${Intl.DateTimeFormat().resolvedOptions().timeZone} time.`), JSON.stringify([dynShown.text, summary.text]));
+        await reply(() => tap("ng:cancel", shownAt(summary.at))).catch(() => {});
+        check("W51 with a clock the years pass out of sight: no typing while they pass", /return bot && seat\.chatId && !outOfSight \? whileTyping\(bot, seat\.chatId, work\) : work;/.test(readFileSync("src/index.ts", "utf8")));
+      } finally {
+        bots.standInForClock(undefined);
+        Object.assign(state, { pace: undefined, paceNext: undefined, quickLeft: undefined, clock: undefined, held: undefined, heraldChats: savedChats, phase: "audience" });
+        Object.assign(seat, { ready: false, dismissed: false, matters: undefined, remindedFor: undefined, closing: undefined });
       }
       // While time passes: the card and three candidates all the same (Olle, 2026-11-08: /advisors does not speak to the advisor); only a Take waits
       state.phase = "passing";

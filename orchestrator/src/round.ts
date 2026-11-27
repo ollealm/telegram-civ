@@ -62,6 +62,10 @@ export type RoundIO = {
   /** seen: what the whole world could see of the age besides its events - the armies' marches, and the chancery's flagged curiosities for the oddity of the age */
   chronicle: (chapter: string, images: { caption: string; description: string }[], round: RoundResult, seen: { campaigns: string[]; curiosities: string[] }) => Promise<void>;
   log: (...args: unknown[]) => void;
+  /** The court has closed (pacing, 2026-11-27): an emergency that comes up now is not put to the ruler; the advisor settles it at once and the years go on */
+  closed?: () => boolean;
+  /** The advisor settles an emergency without the ruler, from its own emergency letter, as after a bare /onward; returns what it did */
+  settle?: (seat: Seat, dispatch: Dispatch, news: string) => Promise<string>;
 };
 
 export async function playRound(allSeats: Seat[], io: RoundIO): Promise<RoundResult> {
@@ -101,7 +105,10 @@ export async function playRound(allSeats: Seat[], io: RoundIO): Promise<RoundRes
     // and the start of the next reached no look-in at all (14-16% of the chancery in Runs 15 and 16). A turn past the present is a former game's
     const lookedAt = new Map(seats.map((seat) => [seat.civ, seat.lookedAt !== undefined && seat.lookedAt <= opening.turn ? seat.lookedAt : fromTurn]));
     const lookInFailures = new Map<string, number>();
-    for (let played = opening.turn - fromTurn; played < length; ) {
+    let played = opening.turn - fromTurn;
+    // An emergency after the court has closed is settled by the advisors and the age plays on: back here, for the rest of its turns
+    for (;;) {
+    for (; played < length; ) {
       const now = fromTurn + played;
       const scheduled = Object.keys(woken).length === 0;
       const standing = (seat: Seat) => !round || round.rankings.some((rank) => rank.civ === seat.civ); // a realm that fell during this age has no one left to look in
@@ -145,7 +152,30 @@ export async function playRound(allSeats: Seat[], io: RoundIO): Promise<RoundRes
     }
     // Every turn of it was played before a restart: nothing to advance, only the letters to write
     if (!round) round = { ...(await host.advance(0, true, { ageTurns: length, lookInTurns: GOVERN_EVERY })), fromTurn, fromYear: progress.fromYear, publicEvents: carried };
-    const finished = round;
+    const stopped = round;
+    const emergency = stopped.stoppedEarly;
+    if (!emergency || /has won/.test(emergency) || length - (stopped.turn - fromTurn) <= 0 || !io.closed?.() || !io.settle) break;
+    // The court closed before this came up: each ruler's advisor writes its emergency letter as ever, then settles it as after a bare /onward,
+    // and both go into its notes, so the age's letter tells what came up and what it did. Nothing reaches the rulers now (Olle, 2026-11-27, point 1)
+    io.log(`Emergency after the court closed (${emergency}): the advisors settle it and the age plays on`);
+    await Promise.allSettled(seats.filter((seat) => seat.kind !== "agent").map(async (seat) => {
+      const war = (stopped.wars ?? []).find((w) => w.declaredBy === seat.civ || w.target === seat.civ || w.drawnIn.some((d) => d.civ === seat.civ));
+      const pact = war?.drawnIn.find((d) => d.civ === seat.civ)?.with;
+      const part = war ? (war.declaredBy === seat.civ ? "declarer" : pact ? "drawnIn" : "struck") : stopped.declaredBy === seat.civ ? "declarer" : emergency.includes(seat.civ) ? "struck" : "other";
+      const briefing = await host.briefing(seat.civ).catch(() => ({ note: `${seat.civ} is no more.` }));
+      const dispatch = await advisorUrgent(seat, emergency, briefing, part, pact).catch((error) => {
+        io.log(`the emergency letter for ${seat.civ} failed:`, error.message);
+        return { text: "", question: "", journal: "(The advisor could not be reached about it.)" } as unknown as Dispatch;
+      });
+      const done = await io.settle!(seat, dispatch, emergency).catch((error) => { io.log(`settling the emergency for ${seat.civ} failed:`, error.message); return "(the advisor could not be reached; the realm ran on its standing orders)"; });
+      notes.get(seat.civ)!.push(`${stopped.year}: an emergency after the court had closed, so the ruler was not asked: ${emergency.replace(/[.!]+$/, "")}. ${dispatch.journal} What I did: ${done}`);
+      (seat.annals ??= []).push({ years: stopped.year, heading: `Emergency, ${stopped.year}: ${emergency.replace(/[.!]+$/, "")}.`, story: dispatch.text, question: dispatch.question || undefined, urgent: true, settled: done, rulerSaid: [] });
+    }));
+    progress.notes = Object.fromEntries(notes);
+    persist();
+    woken = {};
+    }
+    const finished = round!;
 
     // Urgent news (not a victory): summon only the rulers it concerns, keep the rest of the round for afterwards
     const news = finished.stoppedEarly;

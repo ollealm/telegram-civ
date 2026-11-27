@@ -1,10 +1,13 @@
 // Orchestrator state, persisted as one JSON file next to the game save
 
+import type { Pace } from "./pace.ts";
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { Refusal } from "./refusals.ts";
 
 const FILE = resolve(process.env.RULER_STATE_FILE ?? "../data/game/orchestrator.json");
+/** Where a held age's pictures wait for their hour, beside the state */
+export const HELD_DIR = resolve(dirname(FILE), "held");
 
 export type ChatMessage = { from: "ruler" | "advisor"; text: string; /** an advisor's closing: its question marks are the loose ends' invitations, not a question left open */ closing?: boolean; /** the dispatch that opens an audience */ letter?: boolean };
 
@@ -27,13 +30,25 @@ export type Character = {
 export type Annal = { years: string; heading?: string; story: string; course?: string; /** an emergency council's question */ question?: string;
   /** The letter's last line */ door?: string; /** What the advisor meant to bring to the audience, written with the letter (course holds its road) */ agenda?: string[]; rulerSaid?: string[]; settled?: string; urgent?: boolean;
   /** Written but not yet sent: a restart in between sends it at startup rather than let the advisor believe the ruler read it */
-  undelivered?: boolean };
+  undelivered?: boolean; /** In the held age's package (pacing): sent at its time with its pictures, not resent alone at startup */ held?: boolean };
+
+/** A finished age held until its letters are due (pacing, 2026-11-27): the chapter and its pictures, then every ruler's letter with its own - in the
+ *  order they go out, the pictures as files beside the state, so a restart sends it at its time, or at once when that has passed */
+export type HeldAge = {
+  at: number;
+  turn: number;
+  year: string;
+  chapters: { chapter?: number; text: string; pictures: { file: string; caption: string }[]; sent?: boolean }[];
+  letters: { civ: string; annal?: number; letter: string; caption?: string; scene?: string; marches?: string; painted?: string; sent?: boolean }[];
+};
 
 /** One who offers themselves as chief advisor: at setup, or on /advisors */
 export type Candidate = { name: string; title: string; pitch: string; sheet: string; pronouns?: string; walk?: string; manner?: string };
 
 export type Seat = {
   civ: string;
+  /** The letters' due time this seat's reminder was sent for (pacing): once per seat per age */
+  remindedFor?: number;
   /** Which advisor bot speaks for this seat (its place in ADVISOR_n_BOT_TOKEN order); a sovereign's realm has none */
   bot?: number;
   /** Advisors who served before the present one, for the saga */
@@ -125,7 +140,7 @@ export type State = {
   /** Every ruler's proclamation so far, for the Chronicler's epic */
   proclaimed?: { turn: number; year: string; text: string }[];
   /** The Chronicler's chapters as they were published - the world epic is written from these */
-  chapters?: { years: string; text: string; undelivered?: boolean }[];
+  chapters?: { years: string; text: string; undelivered?: boolean; held?: boolean }[];
   /** The name the world-history bot currently shows */
   heraldName?: string;
   /** The name each advisor bot currently shows, by bot - it belongs to the bot, which keeps it between games */
@@ -171,13 +186,22 @@ export type State = {
   wonders?: "all" | "rulers" | "advised";
   /** The workshop door: when open, a ruler may ask the advisor or clerk to speak out of character (for testing). Closed in a real game. */
   workshop?: boolean;
+  /** The pace (pacing, 2026-11-27): no clock, set hours, or dynamic; chosen in /newgame. paceNext: a change the first seat made, from the next age */
+  pace?: Pace;
+  paceNext?: Pace;
+  /** The quick start: ages still to run without a clock before the pace begins */
+  quickLeft?: number;
+  /** The clock, as instants: when the present age's letters arrived and when the next are due. A restart or a change of pace recomputes from them */
+  clock?: { lettersAt: number; dueAt?: number };
+  /** A finished age waiting for its time; sent by whatever process is up then */
+  held?: HeldAge;
 };
 
 const empty = (): State => ({ seats: [], heraldChats: [], usage: {}, phase: "audience" });
 
 export const state: State = existsSync(FILE) ? { ...empty(), ...JSON.parse(readFileSync(FILE, "utf8")) } : empty();
 /** The last run died while time was passing: the round, or the delivery of its letters, is taken up again at startup */
-export const diedPassing = state.phase === "passing";
+export const diedPassing = state.phase === "passing" && !state.held; // a held age is not time passing: it waits for its hour
 if (diedPassing) state.phase = "audience";
 // A seat was once bound to a bot by its place in the list; a state file from then gets the binding written out
 state.seats.forEach((seat, index) => {
