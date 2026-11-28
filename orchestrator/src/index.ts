@@ -737,7 +737,7 @@ function setUpAdvisor(bot: Bot, index: number) {
     const keyboard = new InlineKeyboard();
     drawn.forEach((nation) => keyboard.text(`${nation.name} (${nation.leader})`, `people:${nation.name}`).row());
     keyboard.text("Let fate decide", "people:?");
-    await ctx.reply("Which people will you lead?\n\n(Pick one, or name any people you like - Persia, the Aztecs, Sweden... Send the word list to see them all.)", { reply_markup: keyboard });
+    await ctx.reply("Which people will you lead?\nPick one, or name any people you like.", { reply_markup: keyboard });
   };
 
   const choosePeople = async (ctx: Context, wish: string, chosenFrom?: () => Promise<unknown>) => {
@@ -806,7 +806,9 @@ function setUpAdvisor(bot: Bot, index: number) {
         if (missing === 0) await createWorld();
         else await tell(seat(), `The world will be made once every ruler has assembled a court - ${missing} still to come.`);
       }
-      const era = String((await host.briefing(seat().civ).catch(() => ({ era: "Ancient era" }))).era);
+      // A world not yet made (other rulers still to assemble their courts) has no era to ask for: the host still holds the last game's world, and a
+      // portrait came in its modern dress (Olle, 2026-11-28). A new history begins in the Ancient era
+      const era = state.phase === "setup" ? "Ancient era" : String((await host.briefing(seat().civ).catch(() => ({ era: "Ancient era" }))).era);
       void advisorPortrait(seat().civ, seat().character!.sheet + pronounLine(seat().character!.pronouns), era).then(async (png) => {
         if (!png) return;
         await bot.api.sendPhoto(seat().chatId!, new InputFile(png, "portrait.png"), { caption: seat().character!.name });

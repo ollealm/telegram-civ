@@ -2276,8 +2276,16 @@ const CASES: Record<string, () => Promise<void>> = {
       const buttons = (markup?: { inline_keyboard: { text: string; callback_data: string }[][] }) => (markup?.inline_keyboard ?? []).flat().map((each) => each.text);
       const beforeV = { drafted, shortenings: shortenings.length };
       const shown = await advisorsMessage();
-      const cards = (seat.candidates ?? []).map((each: { name: string; pitch: string; walk: string; manner: string }) => `${each.name}, the Seer (he)\n"${each.pitch}"\n${each.walk[0].toUpperCase()}${each.walk.slice(1)} - ${each.manner}.`);
-      const advisorCard = 'Adiega, Steward (she/her)\n"I count the grain and say little of it."\nA keeper of granaries - sparing and exact.';
+      const cards = (seat.candidates ?? []).map((each: { name: string; pitch: string; walk: string; manner: string }) => `${each.name}, the Seer\n"${each.pitch}"\n${each.walk[0].toUpperCase()}${each.walk.slice(1)} - ${each.manner}.`);
+      // The sexes are rolled, not left to the model, and the three are always a mix; no card says (she) or (he) (Olle, 2026-11-28)
+      {
+        const rolled = (seat.candidates ?? []).map((each: { pronouns?: string }) => each.pronouns);
+        const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+        check("W51 three candidates: a woman and a man among them every time, each told to the drafter; no card carries (she) or (he); a portrait before the world is made is of the Ancient era",
+          rolled.length === 3 && rolled.includes("she") && rolled.includes("he") && !cards.some((each: string) => /\((she|he)\b/.test(each))
+          && source.includes('const era = state.phase === "setup" ? "Ancient era" : String('), JSON.stringify(rolled));
+      }
+      const advisorCard = 'Adiega, Steward\n"I count the grain and say little of it."\nA keeper of granaries - sparing and exact.';
       check("W51 /advisors in an open court: one message, the advisor's card from the shortened sheet, then the three candidates' cards under the line that they would serve in her place",
         shown.texts.length === 1 && cards.length === 3 && drafted - beforeV.drafted === 3 && shortenings.length - beforeV.shortenings === 1
         && shown.texts[0] === `${advisorCard}\n\nThese three would serve in Adiega's place:\n\n${cards.join("\n\n")}`, JSON.stringify(shown.texts));
@@ -2356,7 +2364,7 @@ const CASES: Record<string, () => Promise<void>> = {
       check("W51 the age done: the letter first, then the held one's greeting with the signature line", closedAge.length === 2 && closedAge[0] === "AD 1000 - the age is done."
         && closedAge[1] === `I am candidate ${c4.name.slice("Ninurta".length)}, at your service.\n\n— ${c4.name}\n\nTalk to me freely - nothing in the world moves while we speak.`, JSON.stringify(closedAge));
       check("W51 the age done: the held one is the advisor, card and all; the old one in formerAdvisors with the year; the candidates and the held take gone, in the state file too",
-        seat.character.name === c4.name && seat.character.pitch === c4.pitch && (seat.formerAdvisors ?? []).length === formerBefore + 1 && JSON.stringify(seat.formerAdvisors!.at(-1)) === JSON.stringify({ name: present, title: "the Seer", pronouns: "he", until: game.year })
+        seat.character.name === c4.name && seat.character.pitch === c4.pitch && (seat.formerAdvisors ?? []).length === formerBefore + 1 && JSON.stringify({ ...seat.formerAdvisors!.at(-1), pronouns: undefined }) === JSON.stringify({ name: present, title: "the Seer", until: game.year }) && /^(she|he)$/.test(seat.formerAdvisors!.at(-1)!.pronouns)
         && seat.candidates === undefined && seat.heldTake === undefined && stateSeat()?.heldTake === undefined && stateSeat()?.character?.name === c4.name, JSON.stringify({ character: seat.character.name, former: seat.formerAdvisors?.at(-1) }));
       // A restart: a held take and a letter never sent, found by the recovery with the courts in audience - the letter, then the switch, and only once
       state.phase = "passing";
