@@ -416,11 +416,22 @@ export const forgetPortrait = (civ: string) => rmSync(portraitPath(civ), { force
  *  era's dress: the first portrait goes along - always the first, never the last, so the face does not drift era by era. A new sitting, and the era
  *  told by the person alone (Olle on the tests: pose and hair came back unchanged before a mill and a laptop, then a tablet in her hand). The
  *  first portrait has the same plain background, so nothing of its surroundings carries over into the later ones */
-const ONLY_THE_PERSON = "Only the person: nothing in their hands, and behind them a plain outdoor background, out of focus, with nothing built or made in it.";
-export const portraitPrompt = (civ: string, characterSheet: string, era: string, again = false) =>
-  again
-    ? `A new portrait of this person as they are in the ${era} of the ${civ} civilization, head and shoulders, natural light, no text. The attached picture shows the same person in an earlier age of their people. This is the same face at the same time of life on another day: a new sitting with its own pose and expression, not that picture done over. They are a person of the ${era} now, dressed and wearing their hair as people of that era do, and the era is seen in that alone. ${ONLY_THE_PERSON} What is written below of their early life is where they come from, not what they wear now.\n\n${characterSheet}`
-    : `A portrait of this person, in the manner and dress of the ${era} of the ${civ} civilization, head and shoulders, natural light, no text. ${ONLY_THE_PERSON}\n\n${characterSheet}`;
+/** The game's eras as the times a painter knows. Told the era's name alone, the painter dressed the Information era as the 1600s or in folk costume
+ *  in five of nine tests and printed atoms on the Atomic era's scarf and brooch. So the painter is told the time and not the game's word for it - a decade where there is one: "the present day" alone still brought folk costume */
+const PERIODS: Record<string, string> = { Ancient: "the Bronze Age", Classical: "classical antiquity", Medieval: "the Middle Ages", Renaissance: "the sixteenth and seventeenth centuries",
+  Industrial: "the nineteenth century", Modern: "the 1920s and 1930s", Atomic: "the 1950s and 1960s", Information: "the 2010s and 2020s", Future: "the later twenty-first century" };
+/** The time a portrait shows, in the painter's words; an era the table does not know is named as the game names it */
+const timeOf = (era: string) => PERIODS[era.replace(/ era$/i, "").trim()] ?? `the ${era}`;
+/** Dressed for the portrait: without it the late eras came in a rain jacket (Olle: "a bit too casual"); "the ruler's chief advisor" instead brought court
+ *  costume. The sheet is written at the dawn of history whatever era the advisor arrives in, so its early life is marked as where they come from */
+const ofTheTime = (time: string, now = "") =>
+  `They belong to ${time}${now} in dress and looks. This is a formal portrait: they wear their good clothes, with their hair done, as people of that time do for one. The time is seen in that alone. Only the person: nothing in their hands, and behind them a plain outdoor background, out of focus, with nothing built or made in it. What is written below of their early life is where they come from, not what they wear now.`;
+export const portraitPrompt = (civ: string, characterSheet: string, era: string, again = false) => {
+  const time = timeOf(era);
+  return again
+    ? `A new portrait of this person of the ${civ} civilization as they are in ${time}, head and shoulders, natural light, no text. The attached picture shows the same person in an earlier age of their people. This is the same face at the same time of life on another day: a new sitting with its own pose and expression, not that picture done over. ${ofTheTime(time, " now")}\n\n${characterSheet}`
+    : `A portrait of this person of the ${civ} civilization as they are in ${time}, head and shoulders, natural light, no text. ${ofTheTime(time)}\n\n${characterSheet}`;
+};
 export async function advisorPortrait(civ: string, characterSheet: string, era: string, first?: Buffer): Promise<Buffer | null> {
   const png = await generateImage(portraitPrompt(civ, characterSheet, era, !!first), first ? [{ name: "first-portrait.png", png: first }] : []);
   if (png && !first) {
