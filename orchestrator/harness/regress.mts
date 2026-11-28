@@ -2715,9 +2715,9 @@ const CASES: Record<string, () => Promise<void>> = {
           JSON.stringify({ unmarked, era, now: seat.character.portrait }));
         const first = images.portraitPrompt("Russia", "You are a smerd's daughter.", "Ancient era");
         const again = images.portraitPrompt("Russia", "You are a smerd's daughter.", "Industrial era", true);
-        check("W51 a new era's portrait, the painter's words: the first as before; the later one names the era, the attached first portrait, the face kept and the dress the era's",
+        check("W51 a new era's portrait, the painter's words: the first as before; the later one names the era and the attached first portrait - the same face in a new sitting, the era told by the person and not the background",
           first === "A portrait of this person, in the manner and dress of the Ancient era of the Russia civilization, head and shoulders, natural light, no text:\n\nYou are a smerd's daughter."
-          && /as they are in the Industrial era of the Russia civilization/.test(again) && /The attached picture shows the same person in an earlier age/.test(again) && /keep the face/.test(again) && again.endsWith("You are a smerd's daughter."), again);
+          && /^A new portrait of this person as they are in the Industrial era of the Russia civilization/.test(again) && /The attached picture shows the same person in an earlier age/.test(again) && /the same face/.test(again) && /a new sitting with its own pose and expression/.test(again) && /They are a person of the Industrial era now/.test(again) && /the background stays quiet/.test(again) && again.endsWith("You are a smerd's daughter."), again);
         const beforeO = order.length;
         const beforeR = renames.length;
         await bots.deliverLetter({ seat, letter: "AD 1010 - a new era.", scene: Promise.resolve(null), marches: Promise.resolve(null), painted: Promise.resolve(png), portrait: Promise.resolve(png) } as any);

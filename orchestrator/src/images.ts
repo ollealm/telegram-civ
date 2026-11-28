@@ -413,10 +413,11 @@ export async function asJpeg(png: Buffer): Promise<Buffer> {
 export const keptPortrait = (civ: string) => (existsSync(portraitPath(civ)) ? readFileSync(portraitPath(civ)) : null);
 export const forgetPortrait = (civ: string) => rmSync(portraitPath(civ), { force: true });
 /** What the painter is asked for. An advisor lives through the whole history, so a new era's portrait (Olle, 2026-11-28) is the same person in the new
- *  era's dress: the first portrait goes along - always the first, never the last, so the face does not drift era by era */
+ *  era's dress: the first portrait goes along - always the first, never the last, so the face does not drift era by era. A new sitting, and the era
+ *  told by the person, not the background (Olle on the first test, where pose and hair came back unchanged before a mill and a laptop) */
 export const portraitPrompt = (civ: string, characterSheet: string, era: string, again = false) =>
   again
-    ? `A portrait of this person as they are in the ${era} of the ${civ} civilization, head and shoulders, natural light, no text. The attached picture shows the same person in an earlier age of their people: keep the face and the time of life. The dress, the surroundings and the manner of the picture are those of the ${era}; what is written below of their early life is where they come from, not what they wear now.\n\n${characterSheet}`
+    ? `A new portrait of this person as they are in the ${era} of the ${civ} civilization, head and shoulders, natural light, no text. The attached picture shows the same person in an earlier age of their people. This is the same face at the same time of life on another day: a new sitting with its own pose and expression, not that picture done over. They are a person of the ${era} now, dressed and wearing their hair as people of that era do; the era is seen on the person, and the background stays quiet. What is written below of their early life is where they come from, not what they wear now.\n\n${characterSheet}`
     : `A portrait of this person, in the manner and dress of the ${era} of the ${civ} civilization, head and shoulders, natural light, no text:\n\n${characterSheet}`;
 export async function advisorPortrait(civ: string, characterSheet: string, era: string, first?: Buffer): Promise<Buffer | null> {
   const png = await generateImage(portraitPrompt(civ, characterSheet, era, !!first), first ? [{ name: "first-portrait.png", png: first }] : []);
