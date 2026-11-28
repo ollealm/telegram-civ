@@ -401,7 +401,7 @@ export function tick(): Promise<void> {
           if (clockNow() >= closeAt(pace(), due)) {
             if (inCourt.length) log(`the clock closes the courts for the letters at ${clockTime(due)}: ${inCourt.map((seat) => seat.civ).join(", ")}`);
             await Promise.all(inCourt.map((seat) => clockDismissers[seat.bot!]?.(due)));
-          } else if (remindersAt(due).some((at) => clockNow() >= at))
+          } else if (remindersAt(due, state.clock?.lettersAt).some((at) => clockNow() >= at))
             for (const seat of inCourt.filter((each) => each.remindedFor !== due)) {
               seat.remindedFor = due;
               persist();
@@ -422,7 +422,7 @@ function armClock() {
   if (!clockArmed) return;
   const now = clockNow();
   const due = lettersDue();
-  const next = [state.held?.at, ...(due !== undefined && state.phase !== "setup" ? [...remindersAt(due), closeAt(pace(), due)] : [])]
+  const next = [state.held?.at, ...(due !== undefined && state.phase !== "setup" ? [...remindersAt(due, state.clock?.lettersAt), closeAt(pace(), due)] : [])]
     .filter((at): at is number => at !== undefined && at > now).sort((a, b) => a - b)[0];
   if (next !== undefined) clockTimer = setTimeout(() => void tick(), Math.min(next - now + 250, 2 ** 31 - 1));
 }

@@ -1890,6 +1890,8 @@ const CASES: Record<string, () => Promise<void>> = {
     check("W62 what cannot be read is named: a minimum under the lead, a maximum past the next day, an hour that is no hour", /the minimum/.test(pace.parsePace("dynamic", "min 10 min", pace.DEFAULTS.dynamic).problem ?? "")
       && /the maximum/.test(pace.parsePace("dynamic", "max 2 days", pace.DEFAULTS.dynamic).problem ?? "") && /the hours/.test(pace.parsePace("fixed", "noonish", pace.DEFAULTS.fixed).problem ?? "")
       && /the hours/.test(pace.parsePace("fixed", "10, 10:30", pace.DEFAULTS.fixed).problem ?? ""));
+    check("W62 no reminder within an hour of the letters: due 20:00, letters at 18:00 - reminded 19:00; letters at 18:01 - none",
+      t(pace.remindersAt(at(27, 20), at(27, 18))[0]) === "19:00" && pace.remindersAt(at(27, 20), at(27, 18, 1)).length === 0);
     // A court is never opened already closed (review, 2026-11-27)
     check("W62 fixed: letters at 19:40 (the quick start ending, a pace just changed) pass over 20:00 for 10:00 - the court would have closed at 19:30; at 18:30 the court still sits an hour, so 20:00",
       pace.dueAfter(fixed, at(27, 19, 40)) === at(28, 10) && pace.dueAfter(fixed, at(27, 18, 30)) === at(27, 20) && pace.dueAfter(fixed, at(27, 18, 31)) === at(28, 10));
@@ -2508,6 +2510,11 @@ const CASES: Record<string, () => Promise<void>> = {
         const beforeC1b = sent.length;
         await bots.tick();
         check("W51 clock: a ruler whose court has risen gets no reminder", sent.length === beforeC1b && seat.remindedFor === undefined);
+        // No reminder within an hour of the letters (Olle, 2026-11-28): letters at 18:30 for 20:00, and 19:00 passes in silence
+        seat.ready = false; state.clock = { lettersAt: H(18, 30), dueAt: H(20) };
+        await bots.tick();
+        check("W51 clock: letters that came less than an hour before the reminder's time bring no reminder", sent.length === beforeC1b && seat.remindedFor === undefined);
+        state.clock = { lettersAt: H(10), dueAt: H(20) };
         seat.ready = false; seat.remindedFor = H(20);
         const status = await (async () => { const before = sent.length; say("/status"); await until(() => sent.length > before); return sent.at(-1)!; })();
         check("W51 /status: the closing time and the letters' time, in clock times", status.endsWith(" The court closes at 19:30; the letters arrive at 20:00."), status);

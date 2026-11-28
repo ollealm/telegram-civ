@@ -63,7 +63,11 @@ export const deliveryAt = (pace: Pace, lettersAt: number | undefined, doneAt: nu
   return inWindow(Math.max(doneAt, Math.min(lettersAt + pace.min * MINUTE, dueAfter(pace, lettersAt)!)), pace.window);
 };
 export const closeAt = (pace: Pace, dueAt: number) => dueAt - (pace.kind === "none" ? 0 : pace.lead) * MINUTE;
-export const remindersAt = (dueAt: number) => REMINDERS.map((before) => dueAt - before * MINUTE);
+/** When the reminders go. None within REMINDER_QUIET of the letters (Olle, 2026-11-28): in a quick game a ruler who has just had the letters is not
+ *  reminded of them, so an age shorter than two hours has no reminder */
+export const REMINDER_QUIET = 60;
+export const remindersAt = (dueAt: number, lettersAt?: number) =>
+  REMINDERS.map((before) => dueAt - before * MINUTE).filter((at) => lettersAt === undefined || at >= lettersAt + REMINDER_QUIET * MINUTE);
 
 /** A clock time as the ruler reads it: 09:30 */
 export const clockTime = (t: number) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
