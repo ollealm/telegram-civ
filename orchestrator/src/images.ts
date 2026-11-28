@@ -414,11 +414,13 @@ export const keptPortrait = (civ: string) => (existsSync(portraitPath(civ)) ? re
 export const forgetPortrait = (civ: string) => rmSync(portraitPath(civ), { force: true });
 /** What the painter is asked for. An advisor lives through the whole history, so a new era's portrait (Olle, 2026-11-28) is the same person in the new
  *  era's dress: the first portrait goes along - always the first, never the last, so the face does not drift era by era. A new sitting, and the era
- *  told by the person, not the background (Olle on the first test, where pose and hair came back unchanged before a mill and a laptop) */
+ *  told by the person alone (Olle on the tests: pose and hair came back unchanged before a mill and a laptop, then a tablet in her hand). The
+ *  first portrait has the same plain background, so nothing of its surroundings carries over into the later ones */
+const ONLY_THE_PERSON = "Only the person: nothing in their hands, and behind them a plain outdoor background, out of focus, with nothing built or made in it.";
 export const portraitPrompt = (civ: string, characterSheet: string, era: string, again = false) =>
   again
-    ? `A new portrait of this person as they are in the ${era} of the ${civ} civilization, head and shoulders, natural light, no text. The attached picture shows the same person in an earlier age of their people. This is the same face at the same time of life on another day: a new sitting with its own pose and expression, not that picture done over. They are a person of the ${era} now, dressed and wearing their hair as people of that era do; the era is seen on the person, and the background stays quiet. What is written below of their early life is where they come from, not what they wear now.\n\n${characterSheet}`
-    : `A portrait of this person, in the manner and dress of the ${era} of the ${civ} civilization, head and shoulders, natural light, no text:\n\n${characterSheet}`;
+    ? `A new portrait of this person as they are in the ${era} of the ${civ} civilization, head and shoulders, natural light, no text. The attached picture shows the same person in an earlier age of their people. This is the same face at the same time of life on another day: a new sitting with its own pose and expression, not that picture done over. They are a person of the ${era} now, dressed and wearing their hair as people of that era do, and the era is seen in that alone. ${ONLY_THE_PERSON} What is written below of their early life is where they come from, not what they wear now.\n\n${characterSheet}`
+    : `A portrait of this person, in the manner and dress of the ${era} of the ${civ} civilization, head and shoulders, natural light, no text. ${ONLY_THE_PERSON}\n\n${characterSheet}`;
 export async function advisorPortrait(civ: string, characterSheet: string, era: string, first?: Buffer): Promise<Buffer | null> {
   const png = await generateImage(portraitPrompt(civ, characterSheet, era, !!first), first ? [{ name: "first-portrait.png", png: first }] : []);
   if (png && !first) {
