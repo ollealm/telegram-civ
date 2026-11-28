@@ -1685,6 +1685,8 @@ const CASES: Record<string, () => Promise<void>> = {
     try {
       // The helpers: one mechanism, the break stored in the caption
       check("W58 a writer's caption: its first sentence the heading (no full stop), a break, then the rest", store.headed("The goat consul. A goat sat in the senate. It voted twice.") === "The goat consul\n\nA goat sat in the senate. It voted twice."
+        && store.headed("St. Petersburg on the Dry Hill. Stopped beside a barbarian camp, the settlers built where they stood.") === "St. Petersburg on the Dry Hill\n\nStopped beside a barbarian camp, the settlers built where they stood."
+        && store.headed("The road to Mt. Fuji") === "The road to Mt. Fuji"
         && store.headed("A title alone") === "A title alone" && store.headed("Heading\n\nA body. Its second sentence.") === "Heading\n\nA body. Its second sentence." && store.captioned("Angkor Wat, completed by the Maya in AD 650") === "Angkor Wat, completed by the Maya in AD 650");
       check("W58 a caption on one line for the writers' lists: the break a full stop and a space", store.oneLine("The goat consul\n\nA goat sat in the senate.") === "The goat consul. A goat sat in the senate." && store.oneLine("Heading?\n\nBody.") === "Heading? Body.");
       check("W58 a note: after the body, or as the body under a heading alone", store.withNote("Angkor Wat, completed by the Maya in AD 650", "Its builders gain a free policy.") === "Angkor Wat, completed by the Maya in AD 650\n\nIts builders gain a free policy."

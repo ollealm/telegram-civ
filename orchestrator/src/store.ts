@@ -279,10 +279,11 @@ export function forgetPicture(picture: Picture) {
 /** A caption is a heading on its own line, a blank line, then the body (Olle, 2026-11-07): the heading the code sets, or the writer's own title.
  *  The break is stored in the caption, so every send carries it and the startsWith checks on headings keep working */
 export const captioned = (heading: string, body = "") => (body.trim() ? `${heading.trim()}\n\n${body.trim()}` : heading.trim());
-/** A writer's caption ("a short title, a full stop, then one sentence"): its first sentence becomes the heading, without the full stop */
+/** A writer's caption ("a short title, a full stop, then one sentence"): its first sentence becomes the heading, without the full stop. The stop of
+ *  an abbreviation ends no sentence: "St. Petersburg on the Dry Hill" was cut after "St" (Olle, 2026-11-28) */
 export const headed = (caption: string) => {
   if (caption.includes("\n\n")) return caption.trim(); // headed already
-  const [, title, body] = /^(.+?[.!?])\s+(\S[\s\S]*)$/.exec(caption.trim()) ?? [];
+  const [, title, body] = /^(.+?(?<!\b(?:St|Sts|Mt|Ft|Dr|Mr|Mrs|Ms))[.!?])\s+(\S[\s\S]*)$/.exec(caption.trim()) ?? [];
   return title ? captioned(title.replace(/\.$/, ""), body) : caption.trim();
 };
 /** A caption on one line, as the writers read it in their lists: the heading's full stop put back */
