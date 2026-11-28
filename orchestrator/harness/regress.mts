@@ -1908,6 +1908,34 @@ const CASES: Record<string, () => Promise<void>> = {
     check("W62 dynamic: a maximum that leaves no hour of court is refused and named; an hour more than the lead is taken",
       /longest wait/.test(pace.parsePace("dynamic", "min 30 min, max 45 min", pace.DEFAULTS.dynamic).problem ?? "") && pace.parsePace("dynamic", "min 30 min, max 1h30", pace.DEFAULTS.dynamic).pace !== undefined);
   },
+  async W63() { // resources a people cannot see yet (Olle, 2026-11-28): the list of city sites named every resource on the land - the first letter of that
+    // day's game told of iron and coal by Moscow in 4000 BC, the realm's own lists showed none until Iron Working, and the advisor wrote "no iron on our
+    // land". Planted on t100-world: uranium, which nobody can see at T100, under every bare piece of land - so it lies by every site there is
+    const host = await start("t100-world", "", undefined, (game) => {
+      for (const tile of game.tileMap.tileList)
+        if (!tile.resource && tile.improvement !== "City center" && !["Ocean", "Coast", "Lakes", "Mountain"].includes(tile.baseTerrain)) { tile.resource = "Uranium"; tile.resourceAmount = 2; }
+    });
+    try {
+      const state = (await get("/state")).json as { majorCivs: { civ: string; alive: boolean }[] };
+      let sites = 0, named = 0;
+      const unseen: string[] = [];
+      for (const { civ: name } of state.majorCivs.filter((each) => each.alive)) {
+        const briefing = (await get(`/briefing?civ=${civ(name)}`)).json as { citySites?: string[] };
+        const hidden = (await get(`/lookup?civ=${civ(name)}&name=Uranium`)).json as { weCanSeeIt?: boolean };
+        if (hidden.weCanSeeIt !== false) unseen.push(`${name} can see uranium at T100`);
+        for (const site of briefing.citySites ?? []) {
+          const nearby = /; nearby ([^(]*)/.exec(site)?.[1];
+          if (!/\(rank /.test(site)) continue;
+          sites++;
+          for (const resource of (nearby ?? "").split(",").map((each) => each.replace(/ x\d+$/, "").trim()).filter(Boolean)) {
+            named++;
+            if (((await get(`/lookup?civ=${civ(name)}&name=${encodeURIComponent(resource)}`)).json as { weCanSeeIt?: boolean }).weCanSeeIt !== true) unseen.push(`${name}: ${site}`);
+          }
+        }
+      }
+      check("W63 city sites name only the resources that people can see: uranium lies by every site and is in none of them, and what is named they can see", sites > 0 && named > 0 && unseen.length === 0, JSON.stringify({ sites, named, unseen: unseen.slice(0, 4) }));
+    } finally { await stop(host); }
+  },
   async W51() { // the court's close (2026-11-03): the whole bot runs here against a stand-in for Telegram and a stand-in advisor. A court the advisor
     // dismissed by its own call gets no loose-ends follow-up (a 600 BC list came after the closing, and the dismissal fired under it); a silent closing
     // pass tells the dismissal before it, the round waiting on the pass; a pass with a word for the ruler keeps the word first. Last: the bots poll on
@@ -2442,6 +2470,8 @@ const CASES: Record<string, () => Promise<void>> = {
       const open = await ask("Out of character: why the granary?");
       check("W51 workshop, an open audience: the advisor's reply as any word, no aside", open.calls.length === 1 && open.calls[0].role === "advisor" && asideCalls(open.calls).length === 0 && seat.workshopChat?.length === 4
         && open.calls[0].served?.includes("set_orders") === true, JSON.stringify(open.calls.map((each) => `${each.role}: ${each.served}`)));
+      check("W51 workshop, an open audience: an out-of-character answer is told to stay out of character to its end and put none of the court's questions",
+        open.calls[0].system.includes("it stays out of character to its end, takes up none of the audience's business and puts none of the court's questions") && !/step back in/.test(open.calls[0].system));
       state.workshop = false;
       Object.assign(seat, { ready: false, dismissed: false, matters: undefined });
       // Letter order (2026-11-08, data/briefs/letter-order-2026-11-08.md): the closing picture of the last audience, then the letter with its pictures. A
