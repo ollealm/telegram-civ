@@ -16,7 +16,7 @@ export const DEFAULT_LEAD = 15;
 export const NEXT_DAY = 24 * 60;
 export const DEFAULTS = {
   fixed: { kind: "fixed", hours: [10 * 60], lead: DEFAULT_LEAD } as Pace,
-  dynamic: { kind: "dynamic", window: [10 * 60, 22 * 60], min: 120, max: NEXT_DAY, lead: DEFAULT_LEAD } as Pace,
+  dynamic: { kind: "dynamic", window: [10 * 60, 20 * 60], min: 120, max: NEXT_DAY, lead: DEFAULT_LEAD } as Pace,
 };
 /** The reminders, in minutes before the letters are due: one for now (Olle, 2026-11-27), kept in one place so a second can be added */
 export const REMINDERS = [60];
@@ -79,8 +79,10 @@ export const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** The pace said back in words */
 export const describePace = (pace: Pace) =>
   pace.kind === "none" ? "No clock: an age plays as soon as every ruler is ready, and its letters come at once."
-    : pace.kind === "fixed" ? `Fixed hours: the letters come at ${pace.hours.map(timeOfDay).join(" and ")}, and the courts close ${span(pace.lead)} before.`
-      : `Dynamic: letters between ${timeOfDay(pace.window[0])} and ${timeOfDay(pace.window[1])}, at least ${span(pace.min)} apart and at most ${span(pace.max)}; the courts close ${span(pace.lead)} before the letters are due.`;
+    : pace.kind === "fixed" ? `Fixed hours: the letters come at ${pace.hours.map(timeOfDay).join(" and ")}.${leadNote(pace.lead)}`
+      : `Dynamic: the letters come between ${timeOfDay(pace.window[0])} and ${timeOfDay(pace.window[1])}. The wait between letters is at least ${span(pace.min)} and at most ${pace.max === NEXT_DAY ? "until the next day" : span(pace.max)}.${leadNote(pace.lead)}`;
+/** The lead is not the ruler's to think of (Olle, 2026-11-28): said only when someone has set another than the usual */
+const leadNote = (lead: number) => (lead === DEFAULT_LEAD ? "" : ` The courts close ${span(lead)} before the letters.`);
 
 /** A time of day, read forgivingly: 10, 10:00, 9.30, 0930 */
 export const parseTimeOfDay = (text: string): number | undefined => {
@@ -99,33 +101,60 @@ export const parseSpan = (text: string): number | undefined => {
   return undefined;
 };
 
-/** The ruler's typed settings for a kind of pace, laid over its present ones. Fixed: the set hours, and "lead 20 min". Dynamic: "10 to 22" or "10-22"
- *  for the window, "min 2h", "max 6h" or "max next day", "lead 15 min". Returns the pace understood, or what could not be read */
-export const parsePace = (kind: "fixed" | "dynamic", text: string, base: Pace): { pace?: Pace; problem?: string } => {
-  const lead = /\blead\s*(?:time)?\s*:?\s*([^,;]+)/i.exec(text);
-  const leadMinutes = lead ? parseSpan(lead[1]) : base.kind === "none" ? DEFAULT_LEAD : base.lead;
-  if (leadMinutes === undefined || leadMinutes < 5 || leadMinutes > 180) return { problem: "the lead (between 5 minutes and 3 hours, like 15 min)" };
-  const rest = lead ? text.replace(lead[0], " ") : text;
+/** Settings as read from a ruler's words, in minutes; whatever is left out stays as it was */
+export type PaceFields = { hours?: number[]; window?: [number, number]; min?: number; max?: number; lead?: number };
+
+/** What was read, laid over the present settings and held to the limits. Returns the pace, or what is wrong with it as a sentence for the ruler */
+export const settlePace = (kind: "fixed" | "dynamic", fields: PaceFields, base: Pace): { pace?: Pace; problem?: string } => {
+  const lead = fields.lead ?? (base.kind === "none" ? DEFAULT_LEAD : base.lead);
+  if (!Number.isFinite(lead) || lead < 5 || lead > 180) return { problem: "The courts can close between 5 minutes and 3 hours before the letters." };
   if (kind === "fixed") {
-    const times = rest.split(/,|;|\band\b|\s+/i).map((part) => part.trim()).filter(Boolean).map(parseTimeOfDay);
-    if (times.some((each) => each === undefined)) return { problem: "the hours (like 10:00 and 20:00)" };
-    const hours = [...new Set(times as number[])].sort((a, b) => a - b);
-    if (!hours.length) return base.kind === "fixed" ? { pace: { ...base, lead: leadMinutes } } : { problem: "the hours (like 10:00 and 20:00)" };
+    const hours = [...new Set(fields.hours ?? (base.kind === "fixed" ? base.hours : []))].sort((a, b) => a - b);
+    if (!hours.length) return { problem: "I could not read the hours." };
     // Two hours closer than the lead and an hour would leave no court between them
-    if (hours.some((hour, at) => at > 0 && hour - hours[at - 1] < leadMinutes + SHORTEST_COURT) || (hours.length > 1 && hours[0] + 24 * 60 - hours.at(-1)! < leadMinutes + SHORTEST_COURT)) return { problem: "the hours: each must be at least the lead and an hour after the one before" };
-    return { pace: { kind: "fixed", hours, lead: leadMinutes } };
+    if (hours.some((hour, at) => at > 0 && hour - hours[at - 1] < lead + SHORTEST_COURT) || (hours.length > 1 && hours[0] + 24 * 60 - hours.at(-1)! < lead + SHORTEST_COURT)) return { problem: `The set hours must be at least ${span(lead + SHORTEST_COURT)} apart.` };
+    return { pace: { kind: "fixed", hours, lead } };
   }
   const prior = base.kind === "dynamic" ? base : (DEFAULTS.dynamic as Extract<Pace, { kind: "dynamic" }>);
+  const window = fields.window ?? prior.window, min = fields.min ?? prior.min, max = fields.max ?? prior.max;
+  if (window[0] === window[1]) return { problem: "The letters need two different times of day to come between." };
+  if (min < lead) return { problem: `The shortest wait cannot be under ${span(lead)}.` };
+  if (max > NEXT_DAY) return { problem: "The longest wait cannot be past the next day." };
+  if (max < min) return { problem: "The longest wait cannot be shorter than the shortest." };
+  if (max < lead + SHORTEST_COURT) return { problem: `The longest wait cannot be under ${span(lead + SHORTEST_COURT)}.` };
+  return { pace: { kind: "dynamic", window, min, max, lead } };
+};
+
+/** The model's reading (agents.readPace) as fields: times of day as HH:MM, waits in minutes. undefined when a time of day is no time */
+export const fieldsOf = (read: { hours?: string[] | null; from?: string | null; to?: string | null; shortestMinutes?: number | null; longestMinutes?: number | null; closeMinutes?: number | null }): PaceFields | undefined => {
+  const hours = read.hours?.map(parseTimeOfDay), from = read.from != null ? parseTimeOfDay(read.from) : undefined, to = read.to != null ? parseTimeOfDay(read.to) : undefined;
+  if (hours?.some((each) => each === undefined) || (read.from != null && from === undefined) || (read.to != null && to === undefined) || (from === undefined) !== (to === undefined)) return undefined;
+  return { hours: hours?.length ? (hours as number[]) : undefined, window: from !== undefined ? [from, to!] : undefined, min: read.shortestMinutes ?? undefined, max: read.longestMinutes ?? undefined, lead: read.closeMinutes ?? undefined };
+};
+/** The limits as the model is told them, for "the lowest for both" */
+export const limitsLine = (kind: "fixed" | "dynamic", base: Pace) => {
+  const lead = base.kind === "none" ? DEFAULT_LEAD : base.lead;
+  return kind === "fixed" ? `The set hours must be at least ${lead + SHORTEST_COURT} minutes apart.` : `The shortest wait can be no less than ${lead} minutes. The longest wait can be no less than ${lead + SHORTEST_COURT} minutes and no more than ${NEXT_DAY}, which is "until the next day".`;
+};
+
+/** The typed settings read by patterns, for when the model cannot be reached. Fixed: the set hours, and "lead 20 min". Dynamic: "10 to 22" or "10-22"
+ *  for the window, "min 2h", "max 6h" or "max next day", "lead 15 min" */
+export const parsePace = (kind: "fixed" | "dynamic", text: string, base: Pace): { pace?: Pace; problem?: string } => {
+  const leadPart = /\blead\s*(?:time)?\s*:?\s*([^,;]+)/i.exec(text);
+  const lead = leadPart ? parseSpan(leadPart[1]) : undefined;
+  if (leadPart && lead === undefined) return settlePace(kind, { lead: NaN }, base);
+  const rest = leadPart ? text.replace(leadPart[0], " ") : text;
+  if (kind === "fixed") {
+    const times = rest.split(/,|;|\band\b|\s+/i).map((part) => part.trim()).filter(Boolean).map(parseTimeOfDay);
+    if (times.some((each) => each === undefined)) return { problem: "I could not read the hours." };
+    return settlePace(kind, { hours: times.length ? (times as number[]) : undefined, lead }, base);
+  }
   const windowPart = /(\d{1,2}(?:[:.]\d{2})?)\s*(?:-|–|to|until)\s*(\d{1,2}(?:[:.]\d{2})?)/i.exec(rest);
-  const window: [number, number] | undefined = windowPart ? [parseTimeOfDay(windowPart[1])!, parseTimeOfDay(windowPart[2])!] : prior.window;
-  if (!window || window.some((each) => each === undefined) || window[0] === window[1]) return { problem: "the window (like 10:00 to 22:00)" };
-  const minPart = /\bmin(?:imum)?\s*:?\s*([^,;]+)/i.exec(rest);
-  const maxPart = /\bmax(?:imum)?\s*:?\s*([^,;]+)/i.exec(rest);
-  const min = minPart ? parseSpan(minPart[1]) : prior.min;
-  const max = maxPart ? parseSpan(maxPart[1]) : prior.max;
-  if (min === undefined || min < leadMinutes) return { problem: `the minimum (at least the lead, ${span(leadMinutes)}; like 2h)` };
-  if (max === undefined || max > NEXT_DAY) return { problem: "the maximum (at most the next day; like 6h or next day)" };
-  if (max < min) return { problem: "the maximum: it cannot be shorter than the minimum" };
-  if (max < leadMinutes + SHORTEST_COURT) return { problem: `the maximum: at least an hour more than the lead, so the court has time to sit (like ${span(leadMinutes + SHORTEST_COURT)} or more)` };
-  return { pace: { kind: "dynamic", window, min, max, lead: leadMinutes } };
+  const window = windowPart ? [parseTimeOfDay(windowPart[1]), parseTimeOfDay(windowPart[2])] : undefined;
+  if (window?.some((each) => each === undefined)) return { problem: "I could not read the times of day the letters may come between." };
+  const minPart = /\bmin(?:imum)?\s*:?\s*([^,;]+)/i.exec(rest), maxPart = /\bmax(?:imum)?\s*:?\s*([^,;]+)/i.exec(rest);
+  const min = minPart ? parseSpan(minPart[1]) : undefined, max = maxPart ? parseSpan(maxPart[1]) : undefined;
+  if (minPart && min === undefined) return { problem: "I could not read the shortest wait." };
+  if (maxPart && max === undefined) return { problem: "I could not read the longest wait." };
+  return settlePace(kind, { window: window as [number, number] | undefined, min, max, lead }, base);
 };

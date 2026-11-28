@@ -941,6 +941,20 @@ export const describeDecision = async (seat: Seat) =>
   );
 
 /** The clerk's person: a fixed temperament, a name and station rolled for this people and this game */
+/** What a ruler typed at the pace step, read into settings by a model (Olle, 2026-11-28: patterns read only their own example, and a plain sentence
+ *  was refused). Only what they asked to change comes back; pace.settlePace holds it to the limits */
+export const readPace = (kind: "fixed" | "dynamic", typed: string, present: string, limits: string) =>
+  runStructured(
+    "pace",
+    CLERK_MODEL,
+    `A player is setting how time passes in a game played by letters, and has typed what they want changed. Read what they mean and give the settings they asked to change; leave null whatever they did not speak of. Times of day are on the 24-hour clock, as HH:MM. Waits are whole minutes. When they ask for the lowest or the highest a setting can be, give the limit you are told. If you cannot tell what they mean, give no settings and say in unclear, in one short plain sentence to them, what you could not tell.
+
+${kind === "fixed" ? "The pace is fixed hours: the letters of each age come at set hours of the day (hours)." : "The pace is dynamic: the letters come when every ruler is ready, but only between two times of day (from, to), never sooner after the last letters than the shortest wait (shortestMinutes) and never later than the longest (longestMinutes)."} closeMinutes is how long before the letters the courts close; few players speak of it.`,
+    `The settings now: ${present}\n${limits}\n\nThey typed:\n${typed}`,
+    z.object({ hours: z.array(z.string()).nullable(), from: z.string().nullable(), to: z.string().nullable(), shortestMinutes: z.number().nullable(), longestMinutes: z.number().nullable(), closeMinutes: z.number().nullable(), unclear: z.string().nullable() }),
+    { timeoutMs: 60_000 },
+  );
+
 export const draftClerk = (civ: string, model: string, advisorName?: string) =>
   runStructured(
     "character",

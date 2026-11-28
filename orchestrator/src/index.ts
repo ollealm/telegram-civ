@@ -3,7 +3,7 @@
 import { Bot, InlineKeyboard, InputFile, type Context } from "grammy";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { advisorGreeting, eraPictures, oddityPictures, victoryPictures, CLOSING_TAIL, LEAVE, loadSchema, advisorAside, advisorBrief, advisorReply, BRIEF_LENS, clerkBrief, dated, type BriefCommand, textModel, chroniclerEpic, clerkReply, describeDecision, draftClerk, placePictures, pronounLine, realmSaga, wonderBoon, wonderPictures } from "./agents.ts";
+import { advisorGreeting, eraPictures, oddityPictures, victoryPictures, CLOSING_TAIL, LEAVE, loadSchema, advisorAside, advisorBrief, advisorReply, BRIEF_LENS, clerkBrief, dated, type BriefCommand, textModel, chroniclerEpic, clerkReply, describeDecision, draftClerk, placePictures, pronounLine, readPace, realmSaga, wonderBoon, wonderPictures } from "./agents.ts";
 import { card, draftCandidates, draftSovereign, shortenToCard } from "./characters.ts";
 
 const ADVISOR_MODEL = process.env.ADVISOR_MODEL ?? "claude-opus-5";
@@ -14,7 +14,7 @@ import { host, type GameState, type RoundResult } from "./host.ts";
 import { dollars } from "./prices.ts";
 import { letterOf, playRound as runRound, turnsAhead } from "./round.ts";
 import { diedPassing, forgetPicture, headed, HELD_DIR, oneLine, persist, recordPicture, remember, state, withNote, type Annal, type Candidate, type HeldAge, type Picture, type Seat } from "./store.ts";
-import { clockTime, closeAt, DEFAULTS, deliveryAt, describePace, dueAfter, parsePace, remindersAt, zone, type Pace } from "./pace.ts";
+import { clockTime, closeAt, DEFAULTS, deliveryAt, describePace, dueAfter, fieldsOf, limitsLine, parsePace, remindersAt, settlePace, zone, type Pace } from "./pace.ts";
 
 /** Rival realms played by the game itself, chosen at random; 0 for an all-human world */
 const AI_CIVS = Number(process.env.AI_CIVS ?? 2);
@@ -1289,10 +1289,22 @@ function setUpAdvisor(bot: Bot, index: number) {
 
     // The pace (pacing, 2026-11-27, point 9): the kind by buttons; each kind's defaults in one message with a button to keep them, or typed others,
     // read forgivingly and said back as understood; then the quick start; all confirmed with the world. /pace changes it mid-game, from the next age
-    const PACE_QUESTION = "How should time pass?\n\nNo clock: an age plays as soon as every ruler is ready and its letters come at once, as in the test games.\nFixed hours: the letters of each age come at set hours of the day.\nDynamic: the letters come as the rulers are ready, within a daily window, with a shortest and a longest wait between them.";
+    const PACE_QUESTION = "How should time pass?\n\nNo clock: the next age comes as soon as every ruler is ready.\nFixed hours: the letters come at set hours of the day.\nDynamic: the letters come when every ruler is ready, with a shortest and a longest wait.";
     const paceKinds = () => new InlineKeyboard().text("No clock", "ng:pace:none").text("Fixed hours", "ng:pace:fixed").text("Dynamic", "ng:pace:dynamic");
     const keepThese = () => new InlineKeyboard().text("Keep these", "ng:pacekeep");
-    const typeOthers = (pace: Pace) => pace.kind === "fixed" ? "Keep these, or type others: the hours (like 10:00 and 20:00) and the lead (like lead 30 min)." : "Keep these, or type others: the window (like 10:00 to 22:00), min 2h, max 6h or max next day, and the lead (like lead 30 min).";
+    const typeOthers = (pace: Pace) => (pace.kind === "fixed" ? "Keep these, or tell me other hours." : "Keep these, or tell me what to change.");
+    // What is typed is read by a model, whatever its wording; the patterns only when the model cannot be reached
+    const readTyped = async (kind: "fixed" | "dynamic", text: string, base: Pace): Promise<{ pace?: Pace; problem?: string }> => {
+      try {
+        const read = await readPace(kind, text, describePace(base), limitsLine(kind, base));
+        const fields = fieldsOf(read);
+        if (!fields || Object.values(fields).every((each) => each === undefined)) return { problem: read.unclear?.trim() || "I could not tell what to change." };
+        return settlePace(kind, fields, base);
+      } catch (error) {
+        log("reading the pace by the model failed, read by patterns:", (error as Error).message);
+        return parsePace(kind, text, base);
+      }
+    };
     const quickLine = () => (draft.quick ? ` A quick start: the first ${draft.quick} age${draft.quick === 1 ? "" : "s"} run without a clock, then the pace begins.` : "");
     const zoneLine = () => (draft.pace && draft.pace.kind !== "none" ? ` The clock is ${zone()} time.` : "");
     const confirmWorld = (ctx: Context) => {
@@ -1313,15 +1325,15 @@ function setUpAdvisor(bot: Bot, index: number) {
         return void (await confirmWorld(typed));
       };
       const keyboard = new InlineKeyboard().text("0", "ng:quick:0").text("3 (the usual)", "ng:quick:3").text("5", "ng:quick:5");
-      return ctx.reply("A quick start first? The first ages run without a clock, as fast as everyone is ready and with no window; then the pace begins. Tap a number, or type another.", { reply_markup: keyboard });
+      return ctx.reply("A quick start? The first ages have no clock; then the pace begins. Tap how many, or type a number.", { reply_markup: keyboard });
     };
     const showPace = (ctx: Context, opening: string) => {
       const kind = draft.pace!.kind as "fixed" | "dynamic";
       paceInputUntil = Date.now() + 15 * 60_000;
       paceInput = async (typed) => {
-        const read = parsePace(kind, typed.message!.text!, draft.pace!);
+        const read = await whileTyping(bot, typed.chat!.id, readTyped(kind, typed.message!.text!, draft.pace!));
         if (read.pace) draft.pace = read.pace;
-        return void (await showPace(typed, read.pace ? "Understood." : `I could not read ${read.problem}.`));
+        return void (await showPace(typed, read.pace ? "Understood." : read.problem!));
       };
       return ctx.reply(`${opening ? `${opening} ` : ""}${describePace(draft.pace!)}\n\n${typeOthers(draft.pace!)}`, { reply_markup: keepThese() });
     };

@@ -1882,21 +1882,29 @@ const CASES: Record<string, () => Promise<void>> = {
     check("W62 times and spans read forgivingly: 10, 10:00, 9.30; 2h, 30 min, 1h30, 90, next day", pace.parseTimeOfDay("10") === 600 && pace.parseTimeOfDay("10:00") === 600 && pace.parseTimeOfDay("9.30") === 570
       && pace.parseSpan("2h") === 120 && pace.parseSpan("30 min") === 30 && pace.parseSpan("1h30") === 90 && pace.parseSpan("90") === 90 && pace.parseSpan("next day") === 1440 && pace.parseSpan("2 hours") === 120);
     const f = pace.parsePace("fixed", "10 and 20, lead 20 min", pace.DEFAULTS.fixed);
-    check("W62 fixed typed: \"10 and 20, lead 20 min\" - said back", pace.describePace(f.pace!) === "Fixed hours: the letters come at 10:00 and 20:00, and the courts close 20 minutes before.", JSON.stringify(f));
+    check("W62 fixed typed: \"10 and 20, lead 20 min\" - said back", pace.describePace(f.pace!) === "Fixed hours: the letters come at 10:00 and 20:00. The courts close 20 minutes before the letters.", JSON.stringify(f));
     const d = pace.parsePace("dynamic", "9 to 23, min 1h, max 6h", pace.DEFAULTS.dynamic);
-    check("W62 dynamic typed: \"9 to 23, min 1h, max 6h\" - said back, the lead kept", pace.describePace(d.pace!) === "Dynamic: letters between 09:00 and 23:00, at least 1 hour apart and at most 6 hours; the courts close 15 minutes before the letters are due.", JSON.stringify(d));
-    check("W62 the defaults said back: fixed 10:00; dynamic 10 to 22, 2 hours, the next day, lead 15", pace.describePace(pace.DEFAULTS.fixed) === "Fixed hours: the letters come at 10:00, and the courts close 15 minutes before."
-      && pace.describePace(pace.DEFAULTS.dynamic) === "Dynamic: letters between 10:00 and 22:00, at least 2 hours apart and at most the next day; the courts close 15 minutes before the letters are due.");
-    check("W62 what cannot be read is named: a minimum under the lead, a maximum past the next day, an hour that is no hour", /the minimum/.test(pace.parsePace("dynamic", "min 10 min", pace.DEFAULTS.dynamic).problem ?? "")
-      && /the maximum/.test(pace.parsePace("dynamic", "max 2 days", pace.DEFAULTS.dynamic).problem ?? "") && /the hours/.test(pace.parsePace("fixed", "noonish", pace.DEFAULTS.fixed).problem ?? "")
-      && /the hours/.test(pace.parsePace("fixed", "10, 10:30", pace.DEFAULTS.fixed).problem ?? ""));
+    check("W62 dynamic typed: \"9 to 23, min 1h, max 6h\" - said back, the lead kept", pace.describePace(d.pace!) === "Dynamic: the letters come between 09:00 and 23:00. The wait between letters is at least 1 hour and at most 6 hours.", JSON.stringify(d));
+    check("W62 the defaults said back in plain words, the lead unsaid while it is the usual: fixed 10:00; dynamic 10 to 20, 2 hours, the next day", pace.describePace(pace.DEFAULTS.fixed) === "Fixed hours: the letters come at 10:00."
+      && pace.describePace(pace.DEFAULTS.dynamic) === "Dynamic: the letters come between 10:00 and 20:00. The wait between letters is at least 2 hours and at most until the next day.", pace.describePace(pace.DEFAULTS.dynamic));
+    const problems = [pace.parsePace("dynamic", "min 10 min", pace.DEFAULTS.dynamic).problem, pace.parsePace("dynamic", "max 2 days", pace.DEFAULTS.dynamic).problem, pace.parsePace("fixed", "noonish", pace.DEFAULTS.fixed).problem, pace.parsePace("fixed", "10, 10:30", pace.DEFAULTS.fixed).problem];
+    check("W62 what is wrong is said as a sentence: a shortest wait under the limit, a longest wait that cannot be read, an hour that is no hour, hours too close",
+      JSON.stringify(problems) === JSON.stringify(["The shortest wait cannot be under 15 minutes.", "I could not read the longest wait.", "I could not read the hours.", "The set hours must be at least 1 h 15 min apart."]), JSON.stringify(problems));
+    // The model's reading (agents.readPace) as fields, settled against the limits like the patterns' (Olle, 2026-11-28)
+    const lowest = pace.settlePace("dynamic", pace.fieldsOf({ from: "10:00", to: "20:00", shortestMinutes: 15, longestMinutes: 75 })!, pace.DEFAULTS.dynamic);
+    check("W62 a model's reading: the lowest for both is taken and said back; a time that is no time is no reading; a longest wait under the limit is refused in a sentence; the limits are told for the asking",
+      pace.describePace(lowest.pace!) === "Dynamic: the letters come between 10:00 and 20:00. The wait between letters is at least 15 minutes and at most 1 h 15 min."
+      && pace.fieldsOf({ from: "noon", to: "20:00" }) === undefined && pace.fieldsOf({ from: "10:00" }) === undefined
+      && pace.settlePace("dynamic", pace.fieldsOf({ longestMinutes: 30 })!, pace.DEFAULTS.dynamic).problem === "The longest wait cannot be shorter than the shortest."
+      && pace.settlePace("dynamic", pace.fieldsOf({ shortestMinutes: 15, longestMinutes: 30 })!, pace.DEFAULTS.dynamic).problem === "The longest wait cannot be under 1 h 15 min."
+      && pace.limitsLine("dynamic", pace.DEFAULTS.dynamic) === 'The shortest wait can be no less than 15 minutes. The longest wait can be no less than 75 minutes and no more than 1440, which is "until the next day".', JSON.stringify(lowest));
     check("W62 no reminder within an hour of the letters: due 20:00, letters at 18:00 - reminded 19:00; letters at 18:01 - none",
       t(pace.remindersAt(at(27, 20), at(27, 18))[0]) === "19:00" && pace.remindersAt(at(27, 20), at(27, 18, 1)).length === 0);
     // A court is never opened already closed (review, 2026-11-27)
     check("W62 fixed: letters at 19:40 (the quick start ending, a pace just changed) pass over 20:00 for 10:00 - the court would have closed at 19:30; at 18:30 the court still sits an hour, so 20:00",
       pace.dueAfter(fixed, at(27, 19, 40)) === at(28, 10) && pace.dueAfter(fixed, at(27, 18, 30)) === at(27, 20) && pace.dueAfter(fixed, at(27, 18, 31)) === at(28, 10));
     check("W62 dynamic: a maximum that leaves no hour of court is refused and named; an hour more than the lead is taken",
-      /the maximum/.test(pace.parsePace("dynamic", "min 30 min, max 45 min", pace.DEFAULTS.dynamic).problem ?? "") && pace.parsePace("dynamic", "min 30 min, max 1h30", pace.DEFAULTS.dynamic).pace !== undefined);
+      /longest wait/.test(pace.parsePace("dynamic", "min 30 min, max 45 min", pace.DEFAULTS.dynamic).problem ?? "") && pace.parsePace("dynamic", "min 30 min, max 1h30", pace.DEFAULTS.dynamic).pace !== undefined);
   },
   async W51() { // the court's close (2026-11-03): the whole bot runs here against a stand-in for Telegram and a stand-in advisor. A court the advisor
     // dismissed by its own call gets no loose-ends follow-up (a 600 BC list came after the closing, and the dismissal fired under it); a silent closing
@@ -1980,6 +1988,13 @@ const CASES: Record<string, () => Promise<void>> = {
     agents.standInForModels((asked) => {
       seen.push({ role: asked.role, system: asked.systemPrompt, served: asked.served, prompt: asked.prompt });
       if (/\nTHE WORKSHOP\n/.test(asked.systemPrompt)) return { text: "As the model: the granary came first because Kyoto was a turn from starving." };
+      // The pace step's reader: two answers as a model would give them; any other word finds the model down, and the patterns read it
+      if (asked.role === "pace") {
+        const none = { hours: null, from: null, to: null, shortestMinutes: null, longestMinutes: null, closeMinutes: null, unclear: null };
+        if (/minimum value for both/.test(asked.prompt)) return { text: "", data: { ...none, from: "10:00", to: "18:00", shortestMinutes: 15, longestMinutes: 75 } };
+        if (/Make it nicer/.test(asked.prompt)) return { text: "", data: { ...none, unclear: "Nicer in what way?" } };
+        throw new Error("the model is down");
+      }
       if (asked.role === "character") {
         if (/Shorten it to the card/.test(asked.systemPrompt)) { shortenings.push(asked.prompt); return { text: "", data: { pitch: "I count the grain and say little of it.", walk: "a keeper of granaries", manner: "sparing and exact" } }; }
         drafted++;
@@ -2610,8 +2625,8 @@ const CASES: Record<string, () => Promise<void>> = {
         const unread = await reply(() => say("noonish"));
         const understood = await reply(() => say("10 and 20"));
         check("W51 /pace: the defaults in one message with a button, the typed hours said back as understood, what cannot be read named",
-          fixedShown.text.startsWith("Fixed hours: the letters come at 10:00, and the courts close 15 minutes before.") && buttons(markups[fixedShown.at] as any).join() === "Keep these"
-          && unread.text.startsWith("I could not read the hours") && understood.text.startsWith("Understood. Fixed hours: the letters come at 10:00 and 20:00, and the courts close 15 minutes before."), JSON.stringify([fixedShown.text, unread.text, understood.text]));
+          fixedShown.text === "Fixed hours: the letters come at 10:00.\n\nKeep these, or tell me other hours." && buttons(markups[fixedShown.at] as any).join() === "Keep these"
+          && unread.text.startsWith("I could not read the hours. Fixed hours: the letters come at 10:00.") && understood.text.startsWith("Understood. Fixed hours: the letters come at 10:00 and 20:00."), JSON.stringify([fixedShown.text, unread.text, understood.text]));
         const confirm = await reply(() => tap("ng:pacekeep", shownAt(understood.at)));
         await reply(() => tap("ng:paceset", shownAt(confirm.at)));
         const setBack = edits.at(-1)?.text ?? "";
@@ -2632,11 +2647,21 @@ const CASES: Record<string, () => Promise<void>> = {
         for (const data of ["ng:humans:1", "ng:agents:0", "ng:ai:0", "ng:size:Small", "ng:maptype:Pangaea", "ng:wonders:Everyone"]) { tap(data); await sleep(250); }
         await until(() => edits.some((each) => each.text.startsWith("How should time pass?")));
         const dynShown = await reply(() => tap("ng:pace:dynamic"));
-        const quickAsked = await reply(() => tap("ng:pacekeep", shownAt(dynShown.at)));
+        // What is typed is read by a model, whatever its wording (Olle, 2026-11-28: this sentence was refused by the patterns); what it cannot tell, it says
+        const beforeRead = seen.length;
+        const plainWords = await reply(() => say("Between 10 and 18. Use minimum value for both min and max"));
+        const readCall = seen.slice(beforeRead).find((each) => each.role === "pace");
+        const unclear = await reply(() => say("Make it nicer"));
+        check("W51 /newgame's pace step: a plain sentence is read by the model, told the present settings and the limits, and said back; what it cannot tell is its own sentence, the settings kept",
+          plainWords.text === "Understood. Dynamic: the letters come between 10:00 and 18:00. The wait between letters is at least 15 minutes and at most 1 h 15 min.\n\nKeep these, or tell me what to change."
+          && !!readCall && readCall.prompt.includes("The settings now: Dynamic: the letters come between 10:00 and 20:00.") && readCall.prompt.includes("The longest wait can be no less than 75 minutes") && readCall.prompt.endsWith("They typed:\nBetween 10 and 18. Use minimum value for both min and max")
+          && unclear.text.startsWith("Nicer in what way? Dynamic: the letters come between 10:00 and 18:00."), JSON.stringify([plainWords.text, unclear.text, readCall?.prompt]));
+        const quickAsked = await reply(() => tap("ng:pacekeep", shownAt(unclear.at)));
         const summary = await reply(() => say("4"));
         check("W51 /newgame's pace step: dynamic's defaults with a keep button, the quick start asked (3 the usual), the summary with the pace, the quick start and the zone",
-          !!asked && dynShown.text.startsWith("Dynamic: letters between 10:00 and 22:00, at least 2 hours apart and at most the next day") && buttons(markups[quickAsked.at] as any).join() === "0,3 (the usual),5"
-          && summary.text.includes("Dynamic: letters between 10:00 and 22:00") && summary.text.includes("A quick start: the first 4 ages run without a clock, then the pace begins.") && summary.text.includes(` The clock is ${Intl.DateTimeFormat().resolvedOptions().timeZone} time.`), JSON.stringify([dynShown.text, summary.text]));
+          !!asked && dynShown.text === "Dynamic: the letters come between 10:00 and 20:00. The wait between letters is at least 2 hours and at most until the next day.\n\nKeep these, or tell me what to change." && buttons(markups[quickAsked.at] as any).join() === "0,3 (the usual),5"
+          && quickAsked.text === "A quick start? The first ages have no clock; then the pace begins. Tap how many, or type a number."
+          && summary.text.includes("Dynamic: the letters come between 10:00 and 18:00") && summary.text.includes("A quick start: the first 4 ages run without a clock, then the pace begins.") && summary.text.includes(` The clock is ${Intl.DateTimeFormat().resolvedOptions().timeZone} time.`), JSON.stringify([dynShown.text, summary.text]));
         await reply(() => tap("ng:cancel", shownAt(summary.at))).catch(() => {});
         check("W51 with a clock the years pass out of sight: no typing while they pass", /return bot && seat\.chatId && !outOfSight \? whileTyping\(bot, seat\.chatId, work\) : work;/.test(readFileSync("src/index.ts", "utf8")));
       } finally {
