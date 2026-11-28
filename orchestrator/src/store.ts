@@ -24,6 +24,8 @@ export type Character = {
   pitch?: string;
   walk?: string;
   manner?: string;
+  /** The era their latest portrait shows them in: a new era of their people brings a new one, the same face in the new dress */
+  portrait?: string;
 };
 
 /** One age of a reign as it was lived: the advisor's telling, the fork put to the ruler, what the ruler said and what was settled. The saga is written from these. */
@@ -39,7 +41,7 @@ export type HeldAge = {
   turn: number;
   year: string;
   chapters: { chapter?: number; text: string; pictures: { file: string; caption: string }[]; sent?: boolean }[];
-  letters: { civ: string; annal?: number; letter: string; caption?: string; scene?: string; marches?: string; painted?: string; sent?: boolean }[];
+  letters: { civ: string; annal?: number; letter: string; caption?: string; scene?: string; marches?: string; painted?: string; portrait?: string; sent?: boolean }[];
 };
 
 /** One who offers themselves as chief advisor: at setup, or on /advisors */

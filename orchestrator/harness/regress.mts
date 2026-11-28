@@ -1951,6 +1951,7 @@ const CASES: Record<string, () => Promise<void>> = {
         if (method === "setMyCommands") menus.push(params.commands as { command: string }[]);
         if (method === "setMyName") renames.push(String(params.name));
         if (method === "removeMyProfilePhoto") renames.push("photo removed");
+        if (method === "setMyProfilePhoto") renames.push("photo set");
         if (method.startsWith("send")) return reply({ message_id: sent.length, date: Math.floor(Date.now() / 1000), chat: { id: Number(params.chat_id), type: "private" } });
         return reply(true);
       });
@@ -2689,6 +2690,42 @@ const CASES: Record<string, () => Promise<void>> = {
         await bots.wearAllNames();
         check("W51 a seat with no advisor yet: the bot is renamed The Ruler's Court and its portrait taken down; with an advisor it wears the name again and keeps its photo",
           neutral.join("|") === "The Ruler's Court|photo removed" && renames.slice(beforeR + 2).join("|") === `${worn.name} · ${seat.civ}`, JSON.stringify(renames.slice(beforeR)));
+      }
+      // A new era's portrait (Olle, 2026-11-28): owed when the people's era is not the one the portrait shows, painted from the kept first portrait,
+      // sent last with the letter and made the bot's face. The painter is off here, so what is checked is when one is owed and how it goes out
+      {
+        const images = await import("../src/images.ts");
+        const worn = { portrait: seat.character.portrait, floor: seat.floor };
+        const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+        images.forgetPortrait(seat.civ);
+        seat.character.portrait = undefined;
+        const noFirst = await bots.eraPortrait(seat);
+        const unmarked = seat.character.portrait;
+        mkdirSync(join(images.portraitPath(seat.civ), ".."), { recursive: true });
+        writeFileSync(images.portraitPath(seat.civ), png);
+        const before = await bots.eraPortrait(seat); // an advisor from before era portraits: the kept one is taken as the present era's
+        const era = seat.character.portrait;
+        const same = await bots.eraPortrait(seat);
+        seat.character.portrait = "An era long past";
+        const owed = await bots.eraPortrait(seat); // the painter gives nothing here: the mark stays, so the next age asks again
+        check("W51 a new era's portrait: none without a first portrait; a kept one with no era is taken as the present era's; none in the same era; one that could not be painted is still owed",
+          noFirst === null && unmarked === undefined && before === null && / era$/.test(era ?? "") && same === null && owed === null && seat.character.portrait === "An era long past",
+          JSON.stringify({ unmarked, era, now: seat.character.portrait }));
+        const first = images.portraitPrompt("Russia", "You are a smerd's daughter.", "Ancient era");
+        const again = images.portraitPrompt("Russia", "You are a smerd's daughter.", "Industrial era", true);
+        check("W51 a new era's portrait, the painter's words: the first as before; the later one names the era, the attached first portrait, the face kept and the dress the era's",
+          first === "A portrait of this person, in the manner and dress of the Ancient era of the Russia civilization, head and shoulders, natural light, no text:\n\nYou are a smerd's daughter."
+          && /as they are in the Industrial era of the Russia civilization/.test(again) && /The attached picture shows the same person in an earlier age/.test(again) && /keep the face/.test(again) && again.endsWith("You are a smerd's daughter."), again);
+        const beforeO = order.length;
+        const beforeR = renames.length;
+        await bots.deliverLetter({ seat, letter: "AD 1010 - a new era.", scene: Promise.resolve(null), marches: Promise.resolve(null), painted: Promise.resolve(png), portrait: Promise.resolve(png) } as any);
+        const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+        check("W51 a new era's portrait goes out last with the letter, after the map, and becomes the bot's face; a held age keeps it as a file",
+          order.slice(beforeO).join("|").endsWith("map.png|portrait.png") && renames.slice(beforeR).join("|") === "photo set"
+          && source.includes("portrait: file(portrait ?? null)") && source.includes("portrait: Promise.resolve(read(part.portrait))"), JSON.stringify({ order: order.slice(beforeO), renames: renames.slice(beforeR) }));
+        images.forgetPortrait(seat.civ);
+        seat.character.portrait = worn.portrait;
+        seat.floor = worn.floor;
       }
       // While time passes: the card and three candidates all the same (Olle, 2026-11-08: /advisors does not speak to the advisor); only a Take waits
       state.phase = "passing";

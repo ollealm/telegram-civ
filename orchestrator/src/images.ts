@@ -409,9 +409,18 @@ export async function asJpeg(png: Buffer): Promise<Buffer> {
   }
 }
 
-export async function advisorPortrait(civ: string, characterSheet: string, era: string): Promise<Buffer | null> {
-  const png = await generateImage(`A portrait of this person, in the manner and dress of the ${era} of the ${civ} civilization, head and shoulders, natural light, no text:\n\n${characterSheet}`);
-  if (png) {
+/** The advisor's first portrait, kept: every later era's is painted from it */
+export const keptPortrait = (civ: string) => (existsSync(portraitPath(civ)) ? readFileSync(portraitPath(civ)) : null);
+export const forgetPortrait = (civ: string) => rmSync(portraitPath(civ), { force: true });
+/** What the painter is asked for. An advisor lives through the whole history, so a new era's portrait (Olle, 2026-11-28) is the same person in the new
+ *  era's dress: the first portrait goes along - always the first, never the last, so the face does not drift era by era */
+export const portraitPrompt = (civ: string, characterSheet: string, era: string, again = false) =>
+  again
+    ? `A portrait of this person as they are in the ${era} of the ${civ} civilization, head and shoulders, natural light, no text. The attached picture shows the same person in an earlier age of their people: keep the face and the time of life. The dress, the surroundings and the manner of the picture are those of the ${era}; what is written below of their early life is where they come from, not what they wear now.\n\n${characterSheet}`
+    : `A portrait of this person, in the manner and dress of the ${era} of the ${civ} civilization, head and shoulders, natural light, no text:\n\n${characterSheet}`;
+export async function advisorPortrait(civ: string, characterSheet: string, era: string, first?: Buffer): Promise<Buffer | null> {
+  const png = await generateImage(portraitPrompt(civ, characterSheet, era, !!first), first ? [{ name: "first-portrait.png", png: first }] : []);
+  if (png && !first) {
     mkdirSync(PORTRAITS, { recursive: true });
     writeFileSync(portraitPath(civ), png);
   }

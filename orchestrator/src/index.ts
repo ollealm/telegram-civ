@@ -9,7 +9,7 @@ import { card, draftCandidates, draftSovereign, shortenToCard } from "./characte
 const ADVISOR_MODEL = process.env.ADVISOR_MODEL ?? "claude-opus-5";
 import { devFeedInChat, flushDevFeed } from "./devfeed.ts";
 import { LIMIT, splitLongMessages } from "./longMessages.ts";
-import { advisorPortrait, asJpeg, campaignMap, chroniclerEmblem, forgetMaps, forgetPostcards, forgetWonderPictures, generateImage, imagesIdle, keepMap, keepPostcard, keepWonderPicture, keptMap, onImageLog, paintedMap, picturePrompt, placeReferences, wonderReferences, type Reference } from "./images.ts";
+import { advisorPortrait, asJpeg, forgetPortrait, keptPortrait, campaignMap, chroniclerEmblem, forgetMaps, forgetPostcards, forgetWonderPictures, generateImage, imagesIdle, keepMap, keepPostcard, keepWonderPicture, keptMap, onImageLog, paintedMap, picturePrompt, placeReferences, wonderReferences, type Reference } from "./images.ts";
 import { host, type GameState, type RoundResult } from "./host.ts";
 import { dollars } from "./prices.ts";
 import { letterOf, playRound as runRound, turnsAhead } from "./round.ts";
@@ -207,19 +207,38 @@ async function closingPictureOut(seat: Seat) {
 }
 
 type Painting = Promise<Buffer | null>;
-type Post = { seat: Seat; annal?: Annal; letter: string; caption?: string; scene: Painting; marches: Painting; painted: Painting };
+type Post = { seat: Seat; annal?: Annal; letter: string; caption?: string; scene: Painting; marches: Painting; painted: Painting; portrait?: Painting };
+
+/** A new era's portrait (Olle, 2026-11-28): when the people has entered an era the advisor's portrait does not show, the same person is painted in
+ *  the new era's dress, from the first portrait. It comes last with that age's letter and becomes the bot's face. Not for an advisor about to be
+ *  replaced; an advisor from before this, whose kept portrait has no era, has it taken as the present one */
+export async function eraPortrait(seat: Seat): Promise<Buffer | null> {
+  const character = seat.character;
+  const first = keptPortrait(seat.civ);
+  if (!character || !first || seat.heldTake) return null;
+  const era = String((await host.briefing(seat.civ)).era);
+  if (!character.portrait) { character.portrait = era; persist(); return null; }
+  if (character.portrait === era) return null;
+  const png = await advisorPortrait(seat.civ, character.sheet + pronounLine(character.pronouns), era, first);
+  if (png && seat.character === character) { character.portrait = era; persist(); }
+  return png;
+}
 /** One letter to its ruler: after the closing picture of the last audience, and once its own scene, marches and map are done - the emergency letter
  *  too (Olle, 2026-11-08) - so that letter and pictures arrive together, the pictures straight after it */
 export async function deliverLetter(post: Post) {
   const bot = botOf(post.seat)!;
   const chatId = post.seat.chatId!;
-  const [, scene, marches, painted] = await Promise.all([closingPictureOut(post.seat), post.scene, post.marches, post.painted]);
+  const [, scene, marches, painted, portrait] = await Promise.all([closingPictureOut(post.seat), post.scene, post.marches, post.painted, post.portrait]);
   await bot.api.sendMessage(chatId, post.letter).catch((error) => log(`letter to ${post.seat.civ} failed:`, error.message));
   if (post.annal) { post.annal.undelivered = undefined; }
   post.seat.floor = undefined; persist(); // a letter opens the court with the advisor speaking
   if (scene) await bot.api.sendPhoto(chatId, new InputFile(scene, "scene.png"), { caption: post.caption }).catch((error) => log(`scene to ${post.seat.civ} failed:`, error.message));
   if (marches) await bot.api.sendPhoto(chatId, new InputFile(marches, "marches.png")).catch((error) => log(`marches to ${post.seat.civ} failed:`, error.message));
   if (painted) await bot.api.sendPhoto(chatId, new InputFile(painted, "map.png")).catch((error) => log(`map to ${post.seat.civ} failed:`, error.message));
+  if (portrait) {
+    await bot.api.sendPhoto(chatId, new InputFile(portrait, "portrait.png"), { caption: post.seat.character?.name }).catch((error) => log(`portrait to ${post.seat.civ} failed:`, error.message));
+    await asJpeg(portrait).then((jpeg) => bot.api.setMyProfilePhoto({ type: "static", photo: new InputFile(jpeg, "portrait.jpg") })).catch((error) => log(`setting the profile photo for ${post.seat.civ}'s advisor failed:`, error.message));
+  }
 }
 
 /** /map: the realm's last painted map, the one that came with the latest letter; before any letter has had one, a map is painted now. Never our own drawing */
@@ -445,9 +464,9 @@ export async function holdAge(chapters: { chapter: string; record?: { undelivere
     letters: [],
   };
   for (const post of letters) {
-    const [scene, marches, painted] = await Promise.all([post.scene, post.marches, post.painted]);
+    const [scene, marches, painted, portrait] = await Promise.all([post.scene, post.marches, post.painted, post.portrait]);
     if (post.annal) post.annal.held = true;
-    held.letters.push({ civ: post.seat.civ, annal: post.annal ? post.seat.annals?.indexOf(post.annal) : undefined, letter: post.letter, caption: post.caption, scene: file(scene), marches: file(marches), painted: file(painted) });
+    held.letters.push({ civ: post.seat.civ, annal: post.annal ? post.seat.annals?.indexOf(post.annal) : undefined, letter: post.letter, caption: post.caption, scene: file(scene), marches: file(marches), painted: file(painted), portrait: file(portrait ?? null) });
   }
   return held;
 }
@@ -473,7 +492,7 @@ async function deliverHeld() {
     if (part.sent) continue;
     const seat = state.seats.find((each) => each.civ === part.civ);
     const annal = part.annal !== undefined ? seat?.annals?.[part.annal] : undefined;
-    if (seat && botOf(seat) && seat.chatId) await deliverLetter({ seat, annal, letter: part.letter, caption: part.caption, scene: Promise.resolve(read(part.scene)), marches: Promise.resolve(read(part.marches)), painted: Promise.resolve(read(part.painted)) });
+    if (seat && botOf(seat) && seat.chatId) await deliverLetter({ seat, annal, letter: part.letter, caption: part.caption, scene: Promise.resolve(read(part.scene)), marches: Promise.resolve(read(part.marches)), painted: Promise.resolve(read(part.painted)), portrait: Promise.resolve(read(part.portrait)) });
     if (annal) annal.held = undefined;
     part.sent = true;
     persist();
@@ -550,7 +569,8 @@ async function playRound() {
           : traced.then((png) => { if (!age) log(`${seat.civ}: no age summary came with the letter; plain map painted`); return png && age ? campaignMap(seat.civ, age, png) : paintedMap(seat.civ); }).then((png) => { if (png) keepMap(seat.civ, png); else log(`the painted map for ${seat.civ} failed: no map goes with the letter`); return png; }).catch((error) => { log("campaign map failed:", error.message); return null; });
         // The host's own drawing goes with the letter only when asked for (MARCH_MAP=on): Olle, 2026-11-03, "turn off the bare map, so we only get the generated one"
         const marches = process.env.MARCH_MAP === "on" ? traced : Promise.resolve(null);
-        letters.push({ seat, annal, letter, caption: image?.caption, scene, marches, painted });
+        const portrait = eraPortrait(seat).catch((error) => { log(`the era's portrait for ${seat.civ} failed:`, error.message); return null; });
+        letters.push({ seat, annal, letter, caption: image?.caption, scene, marches, painted, portrait });
       },
       notice: tell,
       chronicle: async (chapter, images, round, seen) => {
@@ -809,8 +829,13 @@ function setUpAdvisor(bot: Bot, index: number) {
       // A world not yet made (other rulers still to assemble their courts) has no era to ask for: the host still holds the last game's world, and a
       // portrait came in its modern dress (Olle, 2026-11-28). A new history begins in the Ancient era
       const era = state.phase === "setup" ? "Ancient era" : String((await host.briefing(seat().civ).catch(() => ({ era: "Ancient era" }))).era);
-      void advisorPortrait(seat().civ, seat().character!.sheet + pronounLine(seat().character!.pronouns), era).then(async (png) => {
+      // The last advisor's portrait is not kept for this one: every later era's portrait is painted from the first
+      forgetPortrait(seat().civ);
+      const sitter = seat().character!;
+      void advisorPortrait(seat().civ, sitter.sheet + pronounLine(sitter.pronouns), era).then(async (png) => {
         if (!png) return;
+        sitter.portrait = era;
+        persist();
         await bot.api.sendPhoto(seat().chatId!, new InputFile(png, "portrait.png"), { caption: seat().character!.name });
         // The advisor's face is the bot's face: the portrait becomes its profile photo (one advisor per bot, so one face per game)
         await bot.api.setMyProfilePhoto({ type: "static", photo: new InputFile(await asJpeg(png), "portrait.jpg") })
