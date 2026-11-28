@@ -1083,8 +1083,9 @@ function setUpAdvisor(bot: Bot, index: number) {
         // Anything that sounded like an order went to the council by the clerk's own tool
         // With a clock the clerk knows when the news comes: the held age's hour, or the letters' due time while the years pass or after the court has closed
         const newsAt = away === "passing" ? (state.held ? clockTime(state.held.at) : lettersDue() !== undefined ? clockTime(lettersDue()!) : undefined) : away === "dismissed" && courtClosed() ? clockTime(lettersDue()!) : undefined;
+        const year = (await host.state().catch(() => undefined))?.year;
         const reply = await whileTyping(bot, chatId, clerkReply(seat(), message, away, show, newsAt));
-        (seat().clerkChat ??= []).push({ from: "ruler", text: said }, { from: "clerk", text: reply });
+        (seat().clerkChat ??= []).push({ from: "ruler", text: said, year }, { from: "clerk", text: reply, year });
         if (seat().clerkChat!.length > 12) seat().clerkChat!.splice(0, seat().clerkChat!.length - 12);
         persist();
         await editing;
@@ -1101,7 +1102,10 @@ function setUpAdvisor(bot: Bot, index: number) {
 
   /** The workshop door open, a word that plainly opens out of character reaches the model behind the advisor between audiences too (Olle, 2026-11-08):
    *  while time passes and after the court has risen, where the clerk would answer. In an open audience the advisor answers it as any word */
-  const asideFor = (text: string) => !!state.workshop && OUT_OF_CHARACTER.test(text) && !!seat().character && !seat().fallen && state.phase !== "setup";
+  const asideFor = (text: string) => !!state.workshop && OUT_OF_CHARACTER.test(text) && !!seat().character && !seat().fallen && state.phase !== "setup" && !namesClerk(text);
+  /** An out-of-character word that names the clerk is the clerk's: it goes the clerk's way, and the model behind the clerk steps out by the workshop's
+   *  rule (Olle, 2026-11-28: "anything we should fix for the clerk setup" was answered three times by the advisor's model, which knows no clerk) */
+  const namesClerk = (text: string) => !!seat().clerk && new RegExp(`(?<![\\p{L}\\p{N}])(clerk|${seat().clerk!.name.split(" ")[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?![\\p{L}\\p{N}])`, "iu").test(text);
   const aside = (ctx: Context, message: string) => {
     enqueue(async () => {
       try {

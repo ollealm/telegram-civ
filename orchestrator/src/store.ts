@@ -68,7 +68,8 @@ export type Seat = {
   /** Who has the floor in the audience: the clerk, once called with /clerk or by name, until the advisor is called back with /advisor or by name; unset = the advisor */
   floor?: "clerk";
   /** The last few exchanges with the clerk */
-  clerkChat?: { from: "ruler" | "clerk"; text: string }[];
+  /** year: the realm's year when it was said - an old line read without it was taken for a wrong one and "corrected" (2026-11-28) */
+  clerkChat?: { from: "ruler" | "clerk"; text: string; year?: string }[];
   /** The workshop's asides between audiences (2026-11-08): the ruler and the model behind the advisor, the last twelve exchanges - never the court's record */
   workshopChat?: { from: "ruler" | "advisor"; text: string }[];
   /** Things said to the clerk that sounded like orders: handed to the advisor at the next dispatch */

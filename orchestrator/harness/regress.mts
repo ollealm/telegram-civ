@@ -574,7 +574,12 @@ const CASES: Record<string, () => Promise<void>> = {
   async W32() { // a soldier ashore at war does not embark within an enemy warship's reach, whatever routine moves it (Run 32: seven sunk off their own coasts)
     // Japan's Frigate stands at (3,12), off York; two English Pikemen on the coast are sent across the water past it
     const host = await start("run32-t189-osaka");
-    await orders("England", { units: [{ unit: 275, action: "move", x: 4, y: 10 }, { unit: 291, action: "move", x: 4, y: 10 }] });
+    const both = await orders("England", { units: [{ unit: 275, action: "move", x: 4, y: 10 }, { unit: 291, action: "move", x: 4, y: 10 }] });
+    // Two soldiers cannot be bound for one tile (2026-11-28: two catapults sent to one hill stood in each other's way until the order was dropped)
+    check("W32 a second soldier ordered to the tile the first is bound for is refused, and told which unit has it",
+      /Our Pikeman #275 is already ordered to move at [^"]*; two soldiers cannot share a tile\. Pick a tile beside it, or give that one another order first/.test(JSON.stringify(both.json.failed ?? [])), JSON.stringify(both.json.failed ?? []).slice(0, 300));
+    // The second goes across by a tile beside it, if one can be reached
+    for (const [x, y] of [[5, 10], [4, 11], [5, 11], [3, 10], [4, 9], [3, 9]]) if (!((await orders("England", { units: [{ unit: 291, action: "move", x, y }] })).json.failed ?? []).length) break;
     await post("/advance", { turns: 1 });
     const units = (await get(`/briefing?civ=England`)).json.units as string[];
     const sent = units.filter((line) => /^Pikeman #(275|291) /.test(line));
@@ -1936,6 +1941,25 @@ const CASES: Record<string, () => Promise<void>> = {
       check("W63 city sites name only the resources that people can see: uranium lies by every site and is in none of them, and what is named they can see", sites > 0 && named > 0 && unseen.length === 0, JSON.stringify({ sites, named, unseen: unseen.slice(0, 4) }));
     } finally { await stop(host); }
   },
+  async W64() { // a proposal that waits (Olle's game, 2026-11-28: Russia asked Siam for citrus five times; Siam refused each, and four times Russia read "left their
+    // desk without a recorded answer"). Since the end years (2026-11-05) a proposal is kept by its terms without the dated end, but the turn's sweep still
+    // looked for it with the end: every dated proposal not answered the same turn was swept as lost, and its answer then found no record. On Greece and the
+    // Inca at peace: gold a year, so the deal has an end
+    const host = await start("run22-t234-greece");
+    try {
+      const before = (await get("/state")).json.turn as number;
+      const proposed = await orders("Greece", { trade: [{ with: "Inca", give: [{ item: "Gold per turn", amount: 2 }] }] });
+      await post("/advance", { turns: 1 });
+      const waiting = ((await get(`/briefing?civ=Inca`)).json.tradeOffers ?? []) as string[];
+      const swept = (await logOf("Greece", before)).filter((line) => /proposal to Inca .*(left their desk|ended) without a recorded answer/.test(line.text));
+      check("W64 a dated proposal still on the other court's desk a turn later is not told as lost", waiting.some((line) => /^Greece: .*Gold per turn x2/.test(line)) && swept.length === 0,
+        `${JSON.stringify(proposed.json.done)}; desk ${waiting.join(" | ").slice(0, 200)}; ${swept.map((line) => line.text).join(" | ")}`);
+      const terms = /^Greece: (.*?) - until/.exec(waiting.find((line) => /^Greece: .*Gold per turn x2/.test(line)) ?? "")?.[1] ?? "we give nothing; they give Gold per turn x2";
+      await orders("Inca", { answerOffers: [{ power: "Greece", answer: "refuse", terms, words: "Keep your gold." }] });
+      const told = (await logOf("Greece", before)).filter((line) => /^Our proposal to Inca .*Gold per turn x2.* was refused; with Inca's words: “Keep your gold.”/.test(line.text));
+      check("W64 and its refusal, a turn later, reaches the proposer with the words", told.length === 1, (await logOf("Greece", before)).map((line) => line.text.slice(0, 120)).join(" | ").slice(0, 600));
+    } finally { await stop(host); }
+  },
   async W51() { // the court's close (2026-11-03): the whole bot runs here against a stand-in for Telegram and a stand-in advisor. A court the advisor
     // dismissed by its own call gets no loose-ends follow-up (a 600 BC list came after the closing, and the dismissal fired under it); a silent closing
     // pass tells the dismissal before it, the round waiting on the pass; a pass with a word for the ruler keeps the word first. Last: the bots poll on
@@ -2446,6 +2470,18 @@ const CASES: Record<string, () => Promise<void>> = {
         JSON.stringify(risen.calls.map((each) => each.role)));
       const plain = await ask("What does the treasury hold?");
       check("W51 workshop, the court risen, a word without the opening: the clerk's", plain.calls.length === 1 && plain.calls[0].role === "clerk" && asideCalls(plain.calls).length === 0, JSON.stringify(plain.calls.map((each) => each.role)));
+      // An out-of-character word that names the clerk is the clerk's (Olle, 2026-11-28: asked three times, the advisor's model knew no clerk), and the
+      // clerk's talk is kept under its years (an old line, read undated, was "corrected" as an error)
+      const toClerk = await ask("Out of character: anything we should fix for the clerk setup?");
+      const byName = await ask("ooc, Gisela - when did you write that?");
+      const saidIn = seat.clerkChat?.at(-1)?.year;
+      check("W51 workshop, the court risen, out of character and naming the clerk or its name: the clerk's model answers, told which such words reach it; the aside is told of the clerk and that every word to it must open so",
+        toClerk.calls.length === 1 && toClerk.calls[0].role === "clerk" && asideCalls(toClerk.calls).length === 0 && byName.calls.length === 1 && byName.calls[0].role === "clerk"
+        && toClerk.calls[0].system.includes("an out-of-character word reaches you only if it names you or the clerk") && !!second?.system.includes("The court also has a keeper of the rolls, Gisela: another model")
+        && !!second?.system.includes("each one must open so"), JSON.stringify([...toClerk.calls, ...byName.calls].map((each) => each.role)));
+      check("W51 the clerk's talk is kept with the year each word was said in, and shown to the clerk under it",
+        typeof saidIn === "string" && seat.clerkChat!.slice(-4).every((each: { year?: string }) => each.year === saidIn) && byName.calls[0].prompt.includes(`[${saidIn}] Ruler: Out of character: anything we should fix for the clerk setup?`)
+        && byName.calls[0].prompt.includes("each word under the year it was said in"), JSON.stringify(seat.clerkChat?.slice(-2)));
       // A dismissed court does not reopen (Olle, 2026-11-28): the advisor's name brings the clerk too, who is not told it could
       const named = await ask(`${seat.character.name.split(" ")[0]}, one more thing before the years pass.`);
       check("W51 a dismissed court does not reopen: a word by the advisor's name is the clerk's, the court stays risen, and the clerk is told it does not reopen",
