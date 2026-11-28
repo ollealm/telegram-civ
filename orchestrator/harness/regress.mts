@@ -1884,9 +1884,9 @@ const CASES: Record<string, () => Promise<void>> = {
     const f = pace.parsePace("fixed", "10 and 20, lead 20 min", pace.DEFAULTS.fixed);
     check("W62 fixed typed: \"10 and 20, lead 20 min\" - said back", pace.describePace(f.pace!) === "Fixed hours: the letters come at 10:00 and 20:00, and the courts close 20 minutes before.", JSON.stringify(f));
     const d = pace.parsePace("dynamic", "9 to 23, min 1h, max 6h", pace.DEFAULTS.dynamic);
-    check("W62 dynamic typed: \"9 to 23, min 1h, max 6h\" - said back, the lead kept", pace.describePace(d.pace!) === "Dynamic: letters between 09:00 and 23:00, at least 1 hour apart and at most 6 hours; the courts close 30 minutes before the letters are due.", JSON.stringify(d));
-    check("W62 the defaults said back: fixed 10:00; dynamic 10 to 22, 2 hours, the next day, lead 30", pace.describePace(pace.DEFAULTS.fixed) === "Fixed hours: the letters come at 10:00, and the courts close 30 minutes before."
-      && pace.describePace(pace.DEFAULTS.dynamic) === "Dynamic: letters between 10:00 and 22:00, at least 2 hours apart and at most the next day; the courts close 30 minutes before the letters are due.");
+    check("W62 dynamic typed: \"9 to 23, min 1h, max 6h\" - said back, the lead kept", pace.describePace(d.pace!) === "Dynamic: letters between 09:00 and 23:00, at least 1 hour apart and at most 6 hours; the courts close 15 minutes before the letters are due.", JSON.stringify(d));
+    check("W62 the defaults said back: fixed 10:00; dynamic 10 to 22, 2 hours, the next day, lead 15", pace.describePace(pace.DEFAULTS.fixed) === "Fixed hours: the letters come at 10:00, and the courts close 15 minutes before."
+      && pace.describePace(pace.DEFAULTS.dynamic) === "Dynamic: letters between 10:00 and 22:00, at least 2 hours apart and at most the next day; the courts close 15 minutes before the letters are due.");
     check("W62 what cannot be read is named: a minimum under the lead, a maximum past the next day, an hour that is no hour", /the minimum/.test(pace.parsePace("dynamic", "min 10 min", pace.DEFAULTS.dynamic).problem ?? "")
       && /the maximum/.test(pace.parsePace("dynamic", "max 2 days", pace.DEFAULTS.dynamic).problem ?? "") && /the hours/.test(pace.parsePace("fixed", "noonish", pace.DEFAULTS.fixed).problem ?? "")
       && /the hours/.test(pace.parsePace("fixed", "10, 10:30", pace.DEFAULTS.fixed).problem ?? ""));
@@ -2390,6 +2390,18 @@ const CASES: Record<string, () => Promise<void>> = {
         JSON.stringify(risen.calls.map((each) => each.role)));
       const plain = await ask("What does the treasury hold?");
       check("W51 workshop, the court risen, a word without the opening: the clerk's", plain.calls.length === 1 && plain.calls[0].role === "clerk" && asideCalls(plain.calls).length === 0, JSON.stringify(plain.calls.map((each) => each.role)));
+      // A dismissed court does not reopen (Olle, 2026-11-28): the advisor's name brings the clerk too, who is not told it could
+      const named = await ask(`${seat.character.name.split(" ")[0]}, one more thing before the years pass.`);
+      check("W51 a dismissed court does not reopen: a word by the advisor's name is the clerk's, the court stays risen, and the clerk is told it does not reopen",
+        named.calls.length === 1 && named.calls[0].role === "clerk" && seat.ready && named.calls[0].system.includes("the court does not reopen before the letters of the coming years") && !/court reopens/.test(named.calls[0].system),
+        JSON.stringify(named.calls.map((each) => each.role)));
+      const beforeBack = { sent: sent.length, calls: calls.length };
+      say("/advisor one more thing");
+      await until(() => sent.length > beforeBack.sent);
+      const wordsAfter = await ask("/onward and build the walls first");
+      check("W51 a dismissed court does not reopen: /advisor is told the advisor has withdrawn, and words after /onward are the clerk's",
+        sent[beforeBack.sent] === `The court has risen, Majesty, and ${seat.character.name} has withdrawn until the letters of the coming years. ${seat.clerk.name} keeps the rolls meanwhile.`
+        && wordsAfter.calls.length === 1 && wordsAfter.calls[0].role === "clerk" && seat.ready, JSON.stringify([sent[beforeBack.sent], wordsAfter.calls.map((each) => each.role)]));
       state.phase = "passing";
       const plainPassing = await ask("How many cities do we have?");
       check("W51 workshop, time passing, a word without the opening: the clerk's", plainPassing.calls.length === 1 && plainPassing.calls[0].role === "clerk", JSON.stringify(plainPassing.calls.map((each) => each.role)));
@@ -2591,8 +2603,8 @@ const CASES: Record<string, () => Promise<void>> = {
         const unread = await reply(() => say("noonish"));
         const understood = await reply(() => say("10 and 20"));
         check("W51 /pace: the defaults in one message with a button, the typed hours said back as understood, what cannot be read named",
-          fixedShown.text.startsWith("Fixed hours: the letters come at 10:00, and the courts close 30 minutes before.") && buttons(markups[fixedShown.at] as any).join() === "Keep these"
-          && unread.text.startsWith("I could not read the hours") && understood.text.startsWith("Understood. Fixed hours: the letters come at 10:00 and 20:00, and the courts close 30 minutes before."), JSON.stringify([fixedShown.text, unread.text, understood.text]));
+          fixedShown.text.startsWith("Fixed hours: the letters come at 10:00, and the courts close 15 minutes before.") && buttons(markups[fixedShown.at] as any).join() === "Keep these"
+          && unread.text.startsWith("I could not read the hours") && understood.text.startsWith("Understood. Fixed hours: the letters come at 10:00 and 20:00, and the courts close 15 minutes before."), JSON.stringify([fixedShown.text, unread.text, understood.text]));
         const confirm = await reply(() => tap("ng:pacekeep", shownAt(understood.at)));
         await reply(() => tap("ng:paceset", shownAt(confirm.at)));
         const setBack = edits.at(-1)?.text ?? "";

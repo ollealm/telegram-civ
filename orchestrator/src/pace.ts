@@ -8,8 +8,9 @@ export type Pace =
   | { kind: "dynamic"; window: [number, number]; min: number; max: number; lead: number };
 
 const MINUTE = 60_000;
-/** The lowest minimum and the default lead: the courts close this long before the letters are due, for the years to pass and the pictures to be painted */
-export const DEFAULT_LEAD = 30;
+/** The lowest minimum and the default lead: the courts close this long before the letters are due, for the years to pass and the pictures to be painted.
+ *  15 minutes (Olle, 2026-11-28): an age took 5 to 9 minutes in the 2026-11-08 game, and one that takes longer only brings its letters a little late */
+export const DEFAULT_LEAD = 15;
 /** "The next day" (Olle, 2026-11-27): the letters are due when the window next opens - letters at 12:00 or at 21:30 both give 10:00 the next day with a
  *  10:00 to 22:00 window, and letters at the opening itself have until the next day's. It is also the ceiling: a longer maximum is cut to that opening */
 export const NEXT_DAY = 24 * 60;
@@ -95,11 +96,11 @@ export const parseSpan = (text: string): number | undefined => {
 };
 
 /** The ruler's typed settings for a kind of pace, laid over its present ones. Fixed: the set hours, and "lead 20 min". Dynamic: "10 to 22" or "10-22"
- *  for the window, "min 2h", "max 6h" or "max next day", "lead 30 min". Returns the pace understood, or what could not be read */
+ *  for the window, "min 2h", "max 6h" or "max next day", "lead 15 min". Returns the pace understood, or what could not be read */
 export const parsePace = (kind: "fixed" | "dynamic", text: string, base: Pace): { pace?: Pace; problem?: string } => {
   const lead = /\blead\s*(?:time)?\s*:?\s*([^,;]+)/i.exec(text);
   const leadMinutes = lead ? parseSpan(lead[1]) : base.kind === "none" ? DEFAULT_LEAD : base.lead;
-  if (leadMinutes === undefined || leadMinutes < 5 || leadMinutes > 180) return { problem: "the lead (between 5 minutes and 3 hours, like 30 min)" };
+  if (leadMinutes === undefined || leadMinutes < 5 || leadMinutes > 180) return { problem: "the lead (between 5 minutes and 3 hours, like 15 min)" };
   const rest = lead ? text.replace(lead[0], " ") : text;
   if (kind === "fixed") {
     const times = rest.split(/,|;|\band\b|\s+/i).map((part) => part.trim()).filter(Boolean).map(parseTimeOfDay);

@@ -1095,6 +1095,9 @@ function setUpAdvisor(bot: Bot, index: number) {
   /** One audience at a time per seat, so replies stay in order */
   /** thenGo: the ruler ended their message with /go - answer it, act on it, and let time pass without another word from them */
   const audience = (ctx: Pick<Context, "reply"> & { chat?: { id: number } }, message: string, thenGo = false, waiting?: { text: string; thenGo: boolean }) => {
+    // A court its ruler has dismissed does not reopen (Olle, 2026-11-28): words after /onward are the clerk's, as a plain word is. A word kept from
+    // before a restart, or one that came while the court sat and is answered as it rises, is still the advisor's
+    if (!waiting && seat().ready && state.phase === "audience" && seat().character) return void clerk(ctx as Context, message);
     // Kept on disk until it is answered: a restart in the middle of a reply must not swallow the ruler's words
     const entry = waiting ?? { text: message, thenGo };
     if (!waiting) (seat().unanswered ??= []).push(entry);
@@ -1251,6 +1254,7 @@ function setUpAdvisor(bot: Bot, index: number) {
     seat().floor = undefined; persist();
     const words = ctx.match.trim();
     if (state.phase === "passing") return void ctx.reply(`${seat().character!.name} is away governing, Majesty, and will report when the age is done. ${seat().clerk?.name ?? "The clerk"} keeps the rolls meanwhile.`);
+    if (seat().ready && state.phase === "audience") return void ctx.reply(`The court has risen, Majesty, and ${seat().character!.name} has withdrawn until the letters of the coming years. ${seat().clerk?.name ?? "The clerk"} keeps the rolls meanwhile.`);
     if (words) return audience(ctx, words);
     audience(ctx, "[The ruler has turned from the clerk back to you and said nothing yet: take up the audience where it stood, in a line or two.]");
   });
@@ -1443,15 +1447,9 @@ function setUpAdvisor(bot: Bot, index: number) {
     if (seat().clerk && (addressed(seat().clerk!.name, ctx.message.text) || addressed("clerk", ctx.message.text))) { seat().floor = "clerk"; persist(); return clerk(ctx, ctx.message.text); }
     if (seat().floor === "clerk" && seat().character && addressed(seat().character!.name, ctx.message.text)) { seat().floor = undefined; persist(); }
     else if (seat().floor === "clerk" && !seat().ready && !new RegExp(`\\s/(${LEAVE.join("|")})\\s*$`, "i").test(ctx.message.text)) return clerk(ctx, ctx.message.text);
-    // A dismissed court: the advisor has withdrawn until every ruler is ready, and the clerk keeps the ruler company - unless the advisor is called back by name
-    if (seat().ready && seat().character && state.phase === "audience") {
-      if (!addressed(seat().character!.name, ctx.message.text) || courtClosed()) return clerk(ctx, ctx.message.text);
-      seat().ready = false;
-      const annal = seat().annals?.at(-1);
-      if (annal) annal.settled = undefined; // the closing is talked over again; the next dismissal records the last word
-      persist();
-      log(`${seat().civ}: the court is reopened`);
-    }
+    // A dismissed court: the advisor has withdrawn until the next age's letters, and the clerk keeps the ruler company. It does not reopen (Olle,
+    // 2026-11-28): to the ruler, waiting on the other rulers is the same as the years passing
+    if (seat().ready && seat().character && state.phase === "audience") return clerk(ctx, ctx.message.text);
     if (seat().setup && !seat().civ) return choosePeople(ctx, ctx.message.text);
     if (seat().setup) return ctx.reply(seat().candidates ? "Choose one of the three, Majesty - the buttons above." : "A moment - your court is assembling.");
     if (state.phase === "setup") return seat().character ? ctx.reply("The world is not made yet, Majesty - it begins once every ruler has assembled a court.") : beginSetup(ctx);
