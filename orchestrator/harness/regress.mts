@@ -2660,10 +2660,10 @@ const CASES: Record<string, () => Promise<void>> = {
         const beforeC3 = { sent: sent.length, calls: calls.length };
         now = H(19, 30);
         await bots.tick();
-        await until(() => seat.ready && sent.slice(beforeC3.sent).includes("The court has closed, Majesty: the letters of the coming years arrive at 20:00."));
+        await until(() => seat.ready && sent.slice(beforeC3.sent).includes("The court has closed in your absence, Majesty: the letters of the coming years arrive at 20:00."));
         check("W51 clock: at 19:30 the court is dismissed as by a bare /onward - the silent pass settles the open question, its word and the closing line reach the ruler",
           seat.ready && calls.slice(beforeC3.calls).some((each) => /dismisses the court without another word/.test(each.said)) && sent.slice(beforeC3.sent).includes("I went with the granary, for the winter.")
-          && sent.slice(beforeC3.sent).includes("The court has closed, Majesty: the letters of the coming years arrive at 20:00."), JSON.stringify(sent.slice(beforeC3.sent)));
+          && sent.slice(beforeC3.sent).includes("The court has closed in your absence, Majesty: the letters of the coming years arrive at 20:00."), JSON.stringify(sent.slice(beforeC3.sent)));
         // After the closing time the advisor's name does not reopen the court: the clerk answers, and knows when the news comes
         const beforeC4 = seen.length;
         say(`${seat.character.name.split(" ")[0]}, one more thing before the years pass.`);
@@ -2731,7 +2731,7 @@ const CASES: Record<string, () => Promise<void>> = {
         const beforeP = sent.length;
         await bots.recover();
         await until(() => seat.ready && sent.slice(beforeP).some((each) => each.startsWith("The court has closed")));
-        check("W51 clock: a restart past the closing time closes the court at once", seat.ready && sent.slice(beforeP).includes("The court has closed, Majesty: the letters of the coming years arrive at 10:00."), JSON.stringify(sent.slice(beforeP)));
+        check("W51 clock: a restart past the closing time closes the court at once", seat.ready && sent.slice(beforeP).includes("The court has closed in your absence, Majesty: the letters of the coming years arrive at 10:00."), JSON.stringify(sent.slice(beforeP)));
         // An emergency audience is a court like any: at the closing time it too is dismissed by the clock, its question settled by the silent pass
         Object.assign(seat, { ready: false, dismissed: false, matters: undefined, remindedFor: undefined });
         state.clock = { lettersAt: H(10, 0, 28), dueAt: H(20, 0, 28) };
@@ -2742,7 +2742,7 @@ const CASES: Record<string, () => Promise<void>> = {
         await bots.tick();
         await until(() => seat.ready && sent.slice(beforeE.sent).some((each) => each.startsWith("The court has closed")));
         check("W51 clock: an emergency audience still sitting at the closing time is dismissed by the clock, its question settled as after a bare /onward",
-          seat.ready && calls.slice(beforeE.calls).some((each) => /dismisses the court without another word/.test(each.said)) && sent.slice(beforeE.sent).includes("The court has closed, Majesty: the letters of the coming years arrive at 20:00."), JSON.stringify(sent.slice(beforeE.sent)));
+          seat.ready && calls.slice(beforeE.calls).some((each) => /dismisses the court without another word/.test(each.said)) && sent.slice(beforeE.sent).includes("The court has closed in your absence, Majesty: the letters of the coming years arrive at 20:00."), JSON.stringify(sent.slice(beforeE.sent)));
         check("W51 an emergency letter is never held: only a whole age waits for its hour", /if \(!emergency && clocked\(\)\) \{/.test(readFileSync("src/index.ts", "utf8")));
         // The window holds letters overnight (dynamic 10-22, min 2 h): all ready 21:45 after letters at 21:30 - held to 10:00, not sent at 23:00
         state.pace = { kind: "dynamic", window: [600, 1320], min: 120, max: 1440, lead: 30 };

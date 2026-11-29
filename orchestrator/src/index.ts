@@ -978,7 +978,7 @@ function setUpAdvisor(bot: Bot, index: number) {
     const tellDismissed = async () => {
       if (told) return;
       told = true;
-      await reply(closedFor !== undefined ? `The court has closed, Majesty: the letters of the coming years arrive at ${clockTime(closedFor)}.` : "The court is dismissed. Until next time.").catch((error) => log(`telling ${seat().civ} of the dismissal failed:`, error.message));
+      await reply(closedFor !== undefined ? `The court has closed in your absence, Majesty: the letters of the coming years arrive at ${clockTime(closedFor)}.` : "The court is dismissed. Until next time.").catch((error) => log(`telling ${seat().civ} of the dismissal failed:`, error.message));
     };
     // Dismissed straight after the letter, before the advisor's matters were asked for: the letter puts no question, so no closing pass is owed; the matters'
     // defaults are the advisor's to do while governing, as when the ruler is away - its journal carries them to the look-ins (an emergency council's letter still asks)
