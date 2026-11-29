@@ -130,6 +130,12 @@ export type Seat = {
   dismissed?: boolean;
   /** The advisor's reply to the ruler's first word told what it will do without setting the orders (not served then): the next reply sets them */
   ordersOwed?: boolean;
+  /** The order book of the sitting court (Olle, 2026-11-29): nothing in the realm moves while the court sits. The advisor's orders in an audience are
+   *  entered here, in order, and carried out when the court rises - so the ruler can change their mind until then, and no court sees what another
+   *  decides while both sit (Russia declared war in court and Rome, still sitting, read it and armed before a year had passed) */
+  orderBook?: Record<string, unknown>[];
+  /** What goes out with the first of the coming years, when every court has risen: a declaration of war, and the posture that names its aim */
+  atDawn?: Record<string, unknown>;
 };
 
 /** A picture that was asked for: who saw it ("chronicle" for the whole world, else the civ) and what it showed */

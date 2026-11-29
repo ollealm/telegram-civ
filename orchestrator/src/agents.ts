@@ -111,7 +111,7 @@ const strict = <S extends z.ZodRawShape>(shape: S): S => z.object(shape).strict(
 const WISHES = join(process.env.RULER_STATE_FILE ? join(process.env.RULER_STATE_FILE, "..") : "../data/game", "wished-to-ask.md");
 
 /** Tools that carry something beside a reply's prose - for us, not for the ruler's eyes - offered only in the moment they belong to */
-type SideTool = "paint_decision" | "proclaim" | "note_for_council" | "wish_i_could_ask" | "loose_ends";
+type SideTool = "paint_decision" | "proclaim" | "note_for_council" | "wish_i_could_ask" | "loose_ends" | "strike_orders";
 
 /** The moment a call is made in decides its tools */
 type Moment = {
@@ -126,6 +126,8 @@ type Moment = {
   lastWord?: boolean;
   /** A brief the ruler asked for (/cities, /military...): it changes nothing, so it is served the read tools alone */
   brief?: boolean;
+  /** A sitting court (store.Seat.orderBook): set_orders enters the order book instead of reaching the realm */
+  book?: boolean;
   /** The clerk while the years pass: the rulebook alone - the briefing, the options and the log would tell the years the ruler has not been told */
   rulebookOnly?: boolean;
 };
@@ -165,7 +167,7 @@ export async function loadSchema(): Promise<HostSchema> {
   return (schema = loaded);
 }
 
-const ALL_SIDE_TOOLS: SideTool[] = ["paint_decision", "proclaim", "note_for_council", "wish_i_could_ask", "loose_ends"];
+const ALL_SIDE_TOOLS: SideTool[] = ["paint_decision", "proclaim", "note_for_council", "wish_i_could_ask", "loose_ends", "strike_orders"];
 
 /** The tools as the session's CLI lists them - the realm server's own tools/list, here over a transport in memory and with no model: a tool whose
  *  input the server cannot describe is not dropped alone, the whole list is (a record-shaped field emptied every session, 2026-10-04) */
@@ -241,7 +243,7 @@ export function schemaProblems(loaded: HostSchema): string[] {
 
 /** Game tools, scoped to one civ - an agent can never see or touch another realm. Only the tools of this moment are served at all. */
 function gameTools(seat: Seat, moment: Moment, schema: HostSchema) {
-  const { canRecordWill = false, sideTools = [] } = moment;
+  const { canRecordWill = false, sideTools = [], book = false } = moment;
   const tools = [
     tool("get_briefing", "Current state of our realm: treasury, warnings, research, cities and their queues, units and where they are, threats in sight, known civs, the chancery log of this age (get_log reaches further), standing orders, and where every power stands in the race to win.", {}, () =>
       attempt(() => host.briefing(seat.civ)),
@@ -267,7 +269,7 @@ function gameTools(seat: Seat, moment: Moment, schema: HostSchema) {
     ),
     tool(
       "set_orders",
-      `Change the realm's orders; include only what should change. Standing orders (kept until changed; each binds the officials, never your own orders): ${schema.orderFields.standing.join(", ")}. Immediate: ${schema.orderFields.immediate.join(", ")}. The reply confirms the resulting queues, research and gold.`,
+      `Change the realm's orders; include only what should change. Standing orders (kept until changed; each binds the officials, never your own orders): ${schema.orderFields.standing.join(", ")}. Immediate: ${schema.orderFields.immediate.join(", ")}. ${book ? "The court is sitting: the orders are entered in its order book, to be carried out when it rises, and the reply reads the book back." : "The reply confirms the resulting queues, research and gold."}`,
       strict({
         personality: z.object(Object.fromEntries(PERSONALITY_VALUES.map((name) => [name, weight]))).partial().optional().describe(PERSONALITY_HELP),
         research: z.array(z.string()).optional().describe("Technology goals in priority order; the path to each is researched automatically and the officials never deviate while a goal remains."),
@@ -323,6 +325,11 @@ function gameTools(seat: Seat, moment: Moment, schema: HostSchema) {
         // The war leave travels with every order: the host checks it for every way of declaring war (the order, a deal giving a call to war, a refused
         // demand not to attack, the generals' DeclareWar weight) and refuses in its own words; at an audience the ruler's word is the leave for this call
         const sent: Orders = { ...orders, mayDeclareWar: seat.kind === "agent" || !!seat.mayDeclareWar, ...(canRecordWill && { withRulersWord: true }) };
+        if (book) {
+          (seat.orderBook ??= []).push(sent as Record<string, unknown>);
+          persist();
+          return text(`Entered in the order book, to be carried out when the court rises${(orders as { declareWar?: string[] }).declareWar?.length ? " (the declaration of war with the first of the coming years)" : ""}. Nothing in the realm has changed yet. The book now:\n${bookLines(seat)}`);
+        }
         return attempt(async () => {
           const reply = await host.setOrders(seat.civ, sent);
           noteRefusals(seat, reply.failed);
@@ -407,6 +414,17 @@ function gameTools(seat: Seat, moment: Moment, schema: HostSchema) {
           },
         ) as never,
     tool(
+      "strike_orders",
+      "Strike entries from the court's order book, by their numbers as the book lists them: for an order the ruler has taken back or changed their mind about. What replaces it is entered with set_orders.",
+      strict({ entries: z.array(z.number()).describe("The numbers of the entries to strike") }),
+      async ({ entries }) => {
+        seat.orderBook = (seat.orderBook ?? []).filter((_, index) => !entries.includes(index + 1));
+        if (!seat.orderBook.length) seat.orderBook = undefined;
+        persist();
+        return text(`Struck. The book now:\n${bookLines(seat)}`);
+      },
+    ) as never,
+    tool(
       "loose_ends",
       "With a closing: the loose ends you would otherwise settle alone once the court rises - up to eight, each with what will be done and, where one opens onto something larger, the question it opens, numbered as in your message - so the ruler can name one to open or leave them all to you. Only calls you are about to make; never the age's big question, never a routine renewal. A later call replaces the list; call it with what is left once some are settled.",
       strict({ loose_ends: z.array(z.object({ item: z.string().describe("The loose end in one short line, e.g. 'The salt pact with Moscow lapses this year'"), lean: z.string().describe("What you will do once the court rises, in a few words, e.g. 'renewed on the old terms'"), opening: z.string().optional().describe("Only where there is one: the larger question it opens, put to the ruler, e.g. 'Should our trade with Moscow grow?'") })).max(8) }),
@@ -442,6 +460,44 @@ function gameTools(seat: Seat, moment: Moment, schema: HostSchema) {
   );
   const served = servedTools(seat, moment);
   return { tools, server: createSdkMcpServer({ name: "realm", version: "1.0.0", tools: tools.filter((each) => served.includes((each as { name: string }).name)) }), served };
+}
+
+/** The order book as its court's advisor reads it: each entry as it was given, numbered */
+export const bookLines = (seat: Seat) => (seat.orderBook ?? []).map((entry, index) => `${index + 1}. ${JSON.stringify(Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "mayDeclareWar" && key !== "withRulersWord")))}`).join("\n") || "(empty)";
+
+/** The court rises: its order book is carried out, in the order entered. A declaration of war waits for the first of the coming years, when every
+ *  court has risen, and the posture that names its aim goes with it (the host takes a war aim only against a power we are at war with or declare on in
+ *  the same order); round.ts sends it. What the host refused comes back for the advisor to settle */
+export async function carryOutBook(seat: Seat): Promise<{ done: string[]; failed: string[] }> {
+  const entries = seat.orderBook ?? [];
+  const wars = [...new Set(entries.flatMap((entry) => (entry.declareWar as string[] | undefined) ?? []))];
+  const done: string[] = [], failed: string[] = [];
+  let aim: unknown;
+  for (const entry of entries) {
+    const { declareWar: _war, ...rest } = entry;
+    const now: Record<string, unknown> = { ...rest };
+    if (wars.length && (now.posture as { warAim?: unknown } | undefined)?.warAim) { aim = now.posture; delete now.posture; }
+    if (!Object.keys(now).some((key) => key !== "mayDeclareWar" && key !== "withRulersWord")) continue;
+    const reply = await host.setOrders(seat.civ, now as Orders).catch((error: Error) => ({ done: [] as string[], failed: [`${JSON.stringify(rest)}: ${error.message}`] }));
+    done.push(...(reply.done ?? []));
+    failed.push(...(reply.failed ?? []));
+  }
+  noteRefusals(seat, failed);
+  seat.atDawn = wars.length ? { declareWar: wars, ...(aim ? { posture: aim } : {}), mayDeclareWar: true, withRulersWord: true } : seat.atDawn;
+  seat.orderBook = undefined;
+  persist();
+  return { done, failed };
+}
+
+/** The years begin: what a court kept for their first day goes out - its declaration of war, news to every other court from the first turn on */
+export async function sendAtDawn(seat: Seat, log: (...args: unknown[]) => void) {
+  if (!seat.atDawn) return;
+  const orders = seat.atDawn;
+  seat.atDawn = undefined;
+  persist();
+  const reply = await host.setOrders(seat.civ, orders as Orders).catch((error: Error) => ({ done: [] as string[], failed: [`${JSON.stringify(orders.declareWar)}: ${error.message}`] }));
+  noteRefusals(seat, reply.failed);
+  log(`${seat.civ}: with the first of the years - ${[...(reply.done ?? []), ...(reply.failed ?? []).map((line) => `REFUSED ${line}`)].join(" | ").slice(0, 400)}`);
 }
 
 /** The realm tools of this moment. A sovereign holds no court, so it has none to dismiss; nor does an advisor answering the ruler's first word
@@ -719,7 +775,9 @@ export const advisorBrief = async (seat: Seat, command: BriefCommand, turnsPerRo
 };
 
 /** lastWord: the ruler's /onward came with this message. brief: a brief they asked for (advisorBrief) - not their word, and it moves nothing on */
-export const advisorReply = async (seat: Seat, message: string, turnsPerRound: number, lastWord = false, brief = false) => {
+/** risen: the court has risen and this is its closing pass - orders act at once, as they do in every call but a sitting court's */
+export const advisorReply = async (seat: Seat, message: string, turnsPerRound: number, lastWord = false, brief = false, risen = false) => {
+  const book = !brief && !risen && seat.kind !== "agent";
   const firstWord = !brief && firstWordWaits(seat);
   const ordersWait = firstWord && !lastWord;
   const mayDismiss = !firstWord && onwardOffered(seat);
@@ -736,7 +794,8 @@ Your dispatch told the story. Now it is talk across a table, a conversation and 
 When the ruler keeps a decision for themselves - peace with Japan is theirs to take, no new families for now - ask them, before the court rises, what you should do if it comes due while they are away. You cannot reach them between audiences, so without their word a kept decision that falls due in their absence is left to lapse. Record their answer as a standing line; between audiences you act on it. What they will not settle in advance waits for the next audience.
 Everything you name - a building, a price, a trade, who would pay for what, a lean, the odds of a war - you have found first, in the options below, with look_up, or in warEstimate; what is not there cannot be done now, and you say so. When war is on the table, speak of it as a general who has lost men would. A war you talked the ruler into is yours.
 Act on each word as it comes, all the orders that follow from it in one set_orders call. They have read your letter: when they take a road, say in a line what changes from it and set it, without telling the plan back ("You have chosen to...") or listing what you ordered; say in a line what you did on your own account; if something cannot be done, say why in a sentence. If their standing wishes changed, rewrite your record of them. Only their words change the realm's course: a word that takes no road leaves it as it stands.
-The court rises when the ruler closes it, not when your matters are done. When nothing of yours is left open and they are ready to go, close: in three or four sentences say what this audience changed and what you now set in motion, not the whole course again - owed even when the ruler ends the audience in a word. If you wrote a new standing rule into your record during this audience, say so in one plain sentence so the ruler can correct it. Give paint_decision the picture of it.
+${book ? `Nothing in the realm moves while the court sits. Your orders in an audience are entered in the court's order book, and the book is carried out when the court rises, in the order entered; a declaration of war goes out with the first of the coming years, when every court has risen. So what the book holds is what will be done, and you say it so, never as done. Until the court rises the briefing and the options show the realm as it stands: what the book has already spent is still in the treasury's figure, and keeping count of it is yours. The ruler may change their mind until they rise: strike the entry with strike_orders and enter what replaces it. An order the realm refuses when the book is carried out comes back to you then, to settle and to tell.
+` : ""}The court rises when the ruler closes it, not when your matters are done. When nothing of yours is left open and they are ready to go, close: in three or four sentences say what this audience changed and what you now set in motion, not the whole course again - owed even when the ruler ends the audience in a word. If you wrote a new standing rule into your record during this audience, say so in one plain sentence so the ruler can correct it. Give paint_decision the picture of it.
 Under the closing come the loose ends: the calls still to be made once the court has risen, which you would otherwise make alone - an idle Great Person, where spare gold goes. Not the closing said again, nor a matter you brought: what the closing sets in motion is no loose end, and the ruler has heard what you will do with each matter. Up to eight, under a short line of their own, numbered, one line each saying what you will do, as your own intention in the shape of the matters ("the spearman comes home to stand between Hamburg and Munich"); where one opens onto something larger - a policy, a friendship, the shape of the host - put that as the question itself, in the ruler's terms ("Should we chase a faith of our own?"), so the ruler can see which are worth going into with you; a line without such a door is just what will be done. Opened, a loose end is talk, not a verdict: what you see in it, the ways it could go, what you have not looked into yet, and your question. The same list to loose_ends. None is fine; housework, such as renewing a deal worth keeping, is not a loose end. The ruler names the ones they want to open; one they strike is dropped, not done. At your next closing list only what is left; one still open from the last audience is told anew - what has changed about it - never in the words you used then.
 
 THE COURT'S FIXED RULES
@@ -748,8 +807,8 @@ ${brief ? "- A brief ends on its last sentence: no closing line and no /onward."
 ${seat.clerk ? `- Questions about the game's rules (what a wonder or a people's gift does) or about this court's workings (commands, ages, councils) are for ${seat.clerk.name}, ${seat.clerk.title}; you may send the ruler there ("ask ${seat.clerk.name}") rather than guess, and then end your message with a line that is exactly "/clerk" (the clerk holds the floor until the ruler calls you back with /advisor or your name).\n` : ""}- proclaim, once an audience at most: let something the ruler said leak to the heralds - a remark, a mood, a turn of phrase with their character in it - kept close to their own phrasing. Never a plan, the treasury, research or a weakness. If the ruler said nothing in their own voice, nothing leaks; but a ruler who speaks in character should be heard of in the world's history more often than not.
 Then the next age passes while you govern by the recorded will and look in on the realm every few years.`,
     // The realm does not change during an audience, so the briefing is handed over instead of fetched by tool each time
-    `${memory(seat, true)}\n\n${alreadyPainted([seat.civ, "chronicle"])}\n\n${age ? `${age}\n\n` : ""}${(seat.forCouncil ?? []).length ? `Words the ruler left with the clerk - orders or wishes for the realm; take them up in this audience:\n${seat.forCouncil!.map((line) => `- ${line}`).join("\n")}\n\n` : ""}Briefing as of now (get_briefing again only after you change orders and need to confirm):\n${JSON.stringify(briefing)}\n\nWhat can be done right now - every city's buildable items with prices, what each power can and cannot trade, research and policies on offer (so get_options is not needed during this audience):\n${JSON.stringify(await host.options(seat.civ).catch(() => "(unavailable - use get_options)"))}\n\n${brief ? "" : agendaFor(seat, lastWord)}The audience so far:\n${transcript(seat) || (brief ? "(nothing has been said yet)" : "(this is the ruler's first word to you)")}\n\n${seat.ordersOwed && !brief ? "Your reply to the ruler's first word told them what you will do, and its orders are not set yet: set them in this reply, as you told them, with whatever the ruler's word now changes.\n\n" : ""}The ruler now says:\n${message}`,
-    brief ? { seat, brief } : { seat, canRecordWill: true, sideTools: ["paint_decision", "proclaim", "loose_ends"], audience: true, lastWord },
+    `${memory(seat, true)}\n\n${alreadyPainted([seat.civ, "chronicle"])}\n\n${age ? `${age}\n\n` : ""}${(seat.forCouncil ?? []).length ? `Words the ruler left with the clerk - orders or wishes for the realm; take them up in this audience:\n${seat.forCouncil!.map((line) => `- ${line}`).join("\n")}\n\n` : ""}${book ? `The court's order book so far, carried out when the court rises:\n${bookLines(seat)}\n\nBriefing as of now (it does not change while the court sits)` : "Briefing as of now (get_briefing again only after you change orders and need to confirm)"}:\n${JSON.stringify(briefing)}\n\nWhat can be done right now - every city's buildable items with prices, what each power can and cannot trade, research and policies on offer (so get_options is not needed during this audience):\n${JSON.stringify(await host.options(seat.civ).catch(() => "(unavailable - use get_options)"))}\n\n${brief ? "" : agendaFor(seat, lastWord)}The audience so far:\n${transcript(seat) || (brief ? "(nothing has been said yet)" : "(this is the ruler's first word to you)")}\n\n${seat.ordersOwed && !brief ? "Your reply to the ruler's first word told them what you will do, and its orders are not set yet: set them in this reply, as you told them, with whatever the ruler's word now changes.\n\n" : ""}The ruler now says:\n${message}`,
+    brief ? { seat, brief } : { seat, canRecordWill: true, sideTools: ["paint_decision", "proclaim", "loose_ends", ...(book ? ["strike_orders" as const] : [])], audience: true, lastWord, book },
   );
   // A brief is not the ruler's word: what waits for it waits on
   if (brief) return reply;

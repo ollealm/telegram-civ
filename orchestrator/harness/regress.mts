@@ -2080,6 +2080,7 @@ const CASES: Record<string, () => Promise<void>> = {
       if (/So be it/.test(said)) return { text: "Walls it is. Kyoto waits for its granary.\n\nName any you want to raise, ask for a /brief, or /onward" };
       if (/Fine by me/.test(said)) { Object.assign(seat, { matters: [{ item: "Spare gold", lean: "goes to the walls" }], closing: true }); return { text: "The granary first.\n\nLeft loose:\n1. Spare gold goes to the walls\n\nName any you want to raise; otherwise\n/onward" }; }
       if (/without weighing the loose ends/.test(said)) return looseEnds();
+      if (/its order book was carried out as it rose/.test(said)) return { text: "The walls could not be bought, Majesty: there is no such town. The gold stays for the granary." };
       if (/dismisses the court without another word/.test(said)) return { text: /leaving the loose ends to you/.test(said) ? "Settled as listed." : "I went with the granary, for the winter." };
       return { text: "Granary or walls, Majesty?" };
     });
@@ -2286,6 +2287,48 @@ const CASES: Record<string, () => Promise<void>> = {
       say("/onward");
       await until(() => seat.ready && sent.slice(beforeD).includes(DISMISSED));
       check("W51 a pass with a word for the ruler: the word, then the dismissal", JSON.stringify(sent.slice(beforeD)) === JSON.stringify(["I went with the granary, for the winter.", DISMISSED]), JSON.stringify(sent.slice(beforeD)));
+      // E: the order book (Olle, 2026-11-29): nothing in the realm moves while the court sits. Orders given in an audience are entered in the book and
+      // carried out when the court rises; a declaration of war is kept for the first of the years; what the realm refuses is settled and told at the close
+      {
+        Object.assign(seat, { ready: false, dismissed: false, matters: undefined, orderBook: undefined, atDawn: undefined });
+        const schema = (await get("/schema")).json;
+        const sitting = { canRecordWill: true, audience: true, book: true, sideTools: ["strike_orders"] } as never;
+        const standing = async () => (await get(`/briefing?civ=${civ(ours)}`)).json.standingOrders as { goldReserve?: number | null };
+        const before = await standing();
+        const entered = await agents.callRealmTool(seat, sitting, schema, "set_orders", { goldReserve: 77 });
+        await agents.callRealmTool(seat, sitting, schema, "set_orders", { goldReserve: 99 });
+        const struck = await agents.callRealmTool(seat, sitting, schema, "strike_orders", { entries: [2] });
+        await agents.callRealmTool(seat, sitting, schema, "set_orders", { purchase: [{ city: "No such city", item: "Walls" }] });
+        await agents.callRealmTool(seat, sitting, schema, "set_orders", { declareWar: ["Atlantis"], posture: { warAim: "Poseidonis", stance: "attack" } });
+        check("W51 a sitting court's orders are entered in its order book and read back, the realm unchanged; an entry is struck by its number",
+          /Entered in the order book, to be carried out when the court rises/.test(entered) && /1\. \{\\?"goldReserve\\?":77\}/.test(entered) && /Struck/.test(struck) && !/99/.test(struck)
+          && seat.orderBook?.length === 3 && JSON.stringify(await standing()) === JSON.stringify(before), `${entered.slice(0, 200)} / ${struck.slice(0, 160)}`);
+        const sat = seen.findLast((each) => each.role === "advisor" && each.system.includes("Nothing in the realm moves while the court sits"));
+        check("W51 a sitting court's advisor is told of the book - what it holds is what will be done, the briefing does not change, the count of gold promised is its own - is shown the book, and may strike from it",
+          !!sat && sat.system.includes("a declaration of war goes out with the first of the coming years") && sat.prompt.includes("The court's order book so far, carried out when the court rises:") && sat.prompt.includes("Briefing as of now (it does not change while the court sits)")
+          && !!sat.served?.includes("strike_orders") && !!sat.served?.includes("set_orders"), JSON.stringify(sat?.served));
+        plant("The granary first.\n\nName any you want to raise, ask for a /brief, or /onward", true);
+        const beforeE = { sent: sent.length, seen: seen.length };
+        say("/onward");
+        await until(() => seat.ready && sent.slice(beforeE.sent).includes(DISMISSED));
+        const risen = await standing();
+        const passE = seen.slice(beforeE.seen).find((each) => /its order book was carried out as it rose/.test(each.prompt));
+        check("W51 the court rises: the book is carried out, in order; what the realm refused goes to the advisor in a closing pass whose own orders act at once, and its word reaches the ruler before the dismissal",
+          risen.goldReserve === 77 && seat.orderBook === undefined && !!passE && /The realm refused these orders:\n- /.test(passE.prompt) && /No such city/.test(passE.prompt) && !/Atlantis/.test(passE.prompt)
+          && !!passE.served?.includes("set_orders") && !passE.served?.includes("strike_orders") && !passE.system.includes("Nothing in the realm moves while the court sits")
+          && JSON.stringify(sent.slice(beforeE.sent)) === JSON.stringify(["The walls could not be bought, Majesty: there is no such town. The gold stays for the granary.", DISMISSED]),
+          JSON.stringify({ reserve: risen.goldReserve, sent: sent.slice(beforeE.sent), pass: passE?.prompt.slice(passE.prompt.lastIndexOf("The ruler now says:"), passE.prompt.lastIndexOf("The ruler now says:") + 300) }));
+        check("W51 a declaration of war is not carried out as the court rises: it is kept for the first of the years, with the posture that names its aim",
+          JSON.stringify(seat.atDawn) === JSON.stringify({ declareWar: ["Atlantis"], posture: { warAim: "Poseidonis", stance: "attack" }, mayDeclareWar: true, withRulersWord: true }), JSON.stringify(seat.atDawn));
+        const dawn: string[] = [];
+        await agents.sendAtDawn(seat, (...args: unknown[]) => dawn.push(args.join(" ")));
+        const round = readFileSync(new URL("../src/round.ts", import.meta.url), "utf8");
+        check("W51 the years begin: what a court kept for their first day goes out once, after the rolls are kept and before the first turn",
+          seat.atDawn === undefined && dawn.length === 1 && /with the first of the years - .*REFUSED/.test(dawn[0]) && round.indexOf("for (const seat of seats) await sendAtDawn(seat, io.log);") > round.indexOf("keepRolls(rolls);")
+          && round.indexOf("for (const seat of seats) await sendAtDawn(seat, io.log);") < round.indexOf("io.log(pending ? `Round resuming"), dawn.join(" | ").slice(0, 300));
+        await call("POST", `/orders?civ=${civ(ours)}`, { goldReserve: before.goldReserve ?? null });
+        Object.assign(seat, { ready: true });
+      }
       check("W51 no round started: the other ruler is still in council", state.phase === "audience" && !state.seats[1].ready);
       // E: a bare /onward straight after the letter (the open court, 2026-11-03): the matters were never asked for and the letter puts no question,
       // so no pass; the court rises, the agenda is cleared, and its defaults go to the journal for the look-ins

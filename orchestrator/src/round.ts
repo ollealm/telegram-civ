@@ -1,7 +1,7 @@
 // One round of play, shared by the Telegram bots and the test harness:
 // the advisors govern every few turns, time passes, then dispatches and the Chronicler's chapter go out.
 
-import { advisorReport, advisorUrgent, governPass, heraldNewspaper, type Dispatch } from "./agents.ts";
+import { advisorReport, advisorUrgent, governPass, heraldNewspaper, sendAtDawn, type Dispatch } from "./agents.ts";
 import { host, type RoundResult } from "./host.ts";
 import { eraRank, keepRolls, persist, remember, rollsKept, state, type Seat } from "./store.ts";
 
@@ -101,6 +101,8 @@ export async function playRound(allSeats: Seat[], io: RoundIO): Promise<RoundRes
       if (!pending || (pending.urgent && seat.annals?.at(-1)?.urgent) || !rolls[seat.civ])
         rolls[seat.civ] = { year: opening.year, briefing: await host.briefing(seat.civ).catch(() => undefined), will: seat.will, plan: seat.plan, dispatch: seat.annals?.at(-1)?.story };
     keepRolls(rolls);
+    // Every court has risen: a declaration of war decided in one goes out now, with the first of the years, and is news to the others from the first turn
+    for (const seat of seats) await sendAtDawn(seat, io.log);
     io.log(pending ? `Round resuming at turn ${opening.turn}, ${untilTurn - opening.turn} turns left` : `Round starting at turn ${fromTurn}, ${length} turns`);
     let round: RoundResult | undefined;
     let carried = progress.publicEvents;

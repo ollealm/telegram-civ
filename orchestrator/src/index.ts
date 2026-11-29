@@ -3,7 +3,7 @@
 import { Bot, InlineKeyboard, InputFile, type Context } from "grammy";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { advisorGreeting, eraWords, eraPictures, oddityPictures, victoryPictures, CLOSING_TAIL, LEAVE, loadSchema, advisorAside, advisorBrief, advisorReply, BRIEF_LENS, clerkBrief, dated, type BriefCommand, textModel, chroniclerEpic, clerkReply, describeDecision, draftClerk, placePictures, pronounLine, readPace, realmSaga, wonderBoon, wonderPictures } from "./agents.ts";
+import { advisorGreeting, carryOutBook, eraWords, eraPictures, oddityPictures, victoryPictures, CLOSING_TAIL, LEAVE, loadSchema, advisorAside, advisorBrief, advisorReply, BRIEF_LENS, clerkBrief, dated, type BriefCommand, textModel, chroniclerEpic, clerkReply, describeDecision, draftClerk, placePictures, pronounLine, readPace, realmSaga, wonderBoon, wonderPictures } from "./agents.ts";
 import { card, draftCandidates, draftSovereign, shortenToCard } from "./characters.ts";
 
 const ADVISOR_MODEL = process.env.ADVISOR_MODEL ?? "claude-opus-5";
@@ -986,20 +986,29 @@ function setUpAdvisor(bot: Bot, index: number) {
     if (letterOnly && seat().agenda?.length) seat().journal.push(`${seat().annals?.at(-1)?.years ?? "This age"}: the ruler rose before hearing my matters; I do as I meant to with each: ${seat().agenda!.join(" ")}`);
     seat().agenda = undefined;
     seat().road = undefined; // a road unanswered leaves the course as it stands
+    // The court rises: what it decided is carried out now, from its order book (store.Seat.orderBook) - before any closing pass, whose own orders act at once
+    const refused = seat().orderBook?.length ? (await carryOutBook(seat()).catch((error) => { log(`carrying out ${seat().civ}'s order book failed:`, error); return { failed: [] as string[] }; })).failed : [];
+    if (refused.length) log(`${seat().civ}: refused as the court rose - ${refused.join(" | ").slice(0, 500)}`);
     // A question left unanswered, loose ends left to the advisor, or the orders its first reply told and could not yet set: each needs the closing pass, or it is never done
-    if (silently && !letterOnly && last?.from === "advisor" && (/\?/.test(last.text) || seat().matters?.length || seat().ordersOwed)) {
-      // A question unanswered needs a word on which way the advisor went; loose ends alone do not: the ruler has read what will be done and needs no retelling
-      const message = /\?/.test(last.text) && !last.closing
+    const owed = silently && !letterOnly && last?.from === "advisor" && (/\?/.test(last.text) || !!seat().matters?.length || !!seat().ordersOwed);
+    if (owed || refused.length) {
+      const openQuestion = !!owed && /\?/.test(last!.text) && !last!.closing;
+      // A question unanswered needs a word on which way the advisor went; loose ends alone do not: the ruler has read what will be done and needs no retelling.
+      // An order the realm refused as the court rose needs a word too: the ruler left believing it would be done
+      const message = refused.length
+        ? `[The ruler has dismissed the court, and its order book was carried out as it rose. The realm refused these orders:\n${refused.map((line) => `- ${line}`).join("\n")}\nEverything else in the book went through. Settle each refusal as the ruler's wishes point - your orders act at once now${openQuestion ? "; the question you left open is yours to decide too, by what you recommended or what the ruler's recorded will points to" : ""}${owed && seat().matters?.length ? "; settle the loose ends you listed as you said they would be done" : ""}${owed && seat().ordersOwed ? "; set the orders for what you told them you will do" : ""}. Update your plan, and tell the ruler in two or three sentences what could not be done and what you did instead${openQuestion ? ", and which way you went on the open question" : ""}. Do not offer /onward - the court is already dismissed.]`
+        : /\?/.test(last!.text) && !last!.closing
         ? "[The ruler dismisses the court without another word. The choice is yours now: take the way forward you recommended, or the one the ruler's recorded will and what you know of them point to" + (seat().matters?.length ? ", and settle the loose ends you listed as you see fit" : "") + ". Apply it, update your plan, and say in one or two sentences which way you went and why. Do not offer /onward - the court is already dismissed.]"
         : seat().ordersOwed && !seat().matters?.length
           ? "[The ruler dismisses the court without another word. Set the orders for what you told them you will do in this audience and update your plan. Nothing you write here reaches the ruler, who has read what you will do.]"
           : "[The ruler dismisses the court without another word, leaving the loose ends to you. Settle each as you said it would be done and update your plan. Nothing you write here reaches the ruler, who has read what you will do; if one had to go another way, your plan carries it to your next dispatch.]";
       // A question left open earns a word; a closing's own question marks (the loose ends' invitations) do not: the ruler read what will be done under it
-      const shown = /\?/.test(last.text) && !last.closing;
+      const shown = refused.length > 0 || openQuestion;
       // A silent pass has nothing for the ruler: the dismissal is told before it, not after its 20-60 s; the round still waits for its orders
       if (!shown) await tellDismissed();
       try {
-        const answer = (await (shown ? whileTyping(bot, seat().chatId!, advisorReply(seat(), message, turnsAhead((await host.state()).turn))) : advisorReply(seat(), message, turnsAhead((await host.state()).turn)))).replace(new RegExp(`\\n*/(${LEAVE.join("|")})\\s*$`, "i"), "").trim();
+        const pass = advisorReply(seat(), message, turnsAhead((await host.state()).turn), false, false, true);
+        const answer = (await (shown ? whileTyping(bot, seat().chatId!, pass) : pass)).replace(new RegExp(`\\n*/(${LEAVE.join("|")})\\s*$`, "i"), "").trim();
         if (shown && answer) {
           remember(seat(), { from: "advisor", text: answer });
           await reply(answer);
