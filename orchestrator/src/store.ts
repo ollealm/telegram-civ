@@ -41,7 +41,7 @@ export type HeldAge = {
   turn: number;
   year: string;
   chapters: { chapter?: number; text: string; pictures: { file: string; caption: string }[]; sent?: boolean }[];
-  letters: { civ: string; annal?: number; letter: string; caption?: string; scene?: string; marches?: string; painted?: string; portrait?: string; sent?: boolean }[];
+  letters: { civ: string; annal?: number; letter: string; caption?: string; scene?: string; marches?: string; painted?: string; portrait?: string; portraitWords?: string; sent?: boolean }[];
 };
 
 /** One who offers themselves as chief advisor: at setup, or on /advisors */

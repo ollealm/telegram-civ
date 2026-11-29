@@ -972,6 +972,12 @@ export const advisorGreeting = (seat: Seat, replaced?: string) =>
     ? `You have just been taken on as chief advisor to ${seat.rulerName ?? "the ruler"} of ${seat.civ}, in place of ${replaced}, partway through this realm's history. Their record of the ruler's wishes and their journal are now yours (below). Introduce yourself in four or five sentences in your own voice, say one thing about how you find the realm, and ask what the ruler wants of you first. No tools.\n\n${memory(seat)}`
     : `You are meeting ${seat.rulerName ?? "the ruler"} for the first time, at the very beginning of ${seat.civ}'s history. Introduce yourself in four or five sentences in your own voice, say how you like to work, and ask what they want this realm to become. No tools.`);
 
+/** A new era's portrait comes before the letter with a few words of the advisor's under it (Olle, 2026-11-29: a new era was only in the Chronicler's
+ *  chapter): that the people has entered the era, and what the era brings - the spirit of it, not a list. The letter tells the years */
+export const eraWords = (seat: Seat, era: string) =>
+  run("greeting", ADVISOR_MODEL, persona(seat),
+    `Your people has entered a new era: the ${era}. A portrait of you has been painted for it and goes to ${seat.rulerName ?? "the ruler"} ahead of your letter, and a few words of yours stand under it: that ${seat.civ} has entered this era, and what the era brings. A caption, brief enough to stand under a picture, in your own voice: what the change means for a people, as one who lives through it, not what can now be built or learned. Nothing of the years just passed - the letter that follows tells those. No tools.`);
+
 /** What the Chronicler is given besides the age itself: its own last chapters, what the courts said, what the world saw of the armies, and who rules where */
 export type ChapterContext = {
   /** Events from before the last chapters, oldest first: a few of the furthest threads */

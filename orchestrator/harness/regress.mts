@@ -1977,6 +1977,7 @@ const CASES: Record<string, () => Promise<void>> = {
     const order: string[] = []; // every message and picture sent, in the order Telegram got them: a picture by its file name
     const actions: string[] = []; // messages sent, edits and typing, in the order Telegram got them (button taps, 2026-11-08)
     const renames: string[] = []; // each bot's new name, and "photo removed" when it takes its portrait down
+    const photoCaptions: string[] = []; // the caption of each photo sent, in order
     const queued: unknown[] = [];
     let updateId = 1;
     const telegram = createServer((request, response) => {
@@ -1996,7 +1997,7 @@ const CASES: Record<string, () => Promise<void>> = {
         // As Telegram: a text past 4096 characters is refused whole
         if ((method === "sendMessage" || method === "editMessageText") && String(params.text ?? "").length > 4096) { response.statusCode = 400; response.setHeader("content-type", "application/json"); return response.end(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: message is too long" })); }
         if (method === "sendMessage") { sent.push(String(params.text ?? "")); markups[sent.length - 1] = params.reply_markup; order.push(String(params.text ?? "")); }
-        if (method === "sendPhoto") order.push(/;filename=([\w.-]+)\r\n/.exec(body)?.[1] ?? "a photo");
+        if (method === "sendPhoto") { order.push(/;filename=([\w.-]+)\r\n/.exec(body)?.[1] ?? "a photo"); photoCaptions.push(String(params.caption ?? /name="caption"\r\n\r\n([^\r]*)/.exec(body)?.[1] ?? "")); }
         if (method === "editMessageText") edits.push({ id: Number(params.message_id), text: String(params.text ?? ""), buttons: !!params.reply_markup });
         if (method === "sendMessage") actions.push(`send ${params.text}`);
         if (method === "editMessageText") actions.push(`edit ${params.message_id}${params.reply_markup ? " with buttons" : ""}: ${params.text}`);
@@ -2792,11 +2793,17 @@ const CASES: Record<string, () => Promise<void>> = {
           && /as they are in the Some other era,/.test(images.portraitPrompt("Russia", "Sheet.", "Some other era", true)));
         const beforeO = order.length;
         const beforeR = renames.length;
-        await bots.deliverLetter({ seat, letter: "AD 1010 - a new era.", scene: Promise.resolve(null), marches: Promise.resolve(null), painted: Promise.resolve(png), portrait: Promise.resolve(png) } as any);
+        const beforeP = photoCaptions.length;
+        const beforeW = seen.length;
+        const words = await agents.eraWords(seat, "Medieval era");
+        const asked = seen.slice(beforeW).at(-1);
+        await bots.deliverLetter({ seat, letter: "AD 1010 - a new era.", scene: Promise.resolve(null), marches: Promise.resolve(null), painted: Promise.resolve(png), portrait: Promise.resolve({ png, words: "We have entered a new age, Majesty." }) } as any);
         const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
-        check("W51 a new era's portrait goes out last with the letter, after the map, and becomes the bot's face; a held age keeps it as a file",
-          order.slice(beforeO).join("|").endsWith("map.png|portrait.png") && renames.slice(beforeR).join("|") === "photo set"
-          && source.includes("portrait: file(portrait ?? null)") && source.includes("portrait: Promise.resolve(read(part.portrait))"), JSON.stringify({ order: order.slice(beforeO), renames: renames.slice(beforeR) }));
+        check("W51 a new era's portrait goes out first, ahead of the letter, with the advisor's words on the era as its caption, and becomes the bot's face; a held age keeps the picture as a file and the words beside it",
+          order.slice(beforeO).join("|") === "portrait.png|AD 1010 - a new era.|map.png" && photoCaptions[beforeP] === "We have entered a new age, Majesty." && renames.slice(beforeR).join("|") === "photo set"
+          && source.includes("portrait: file(portrait?.png ?? null), portraitWords: portrait?.words") && source.includes("{ png, words: part.portraitWords }"), JSON.stringify({ order: order.slice(beforeO), captions: photoCaptions.slice(beforeP), renames: renames.slice(beforeR) }));
+        check("W51 the words under a new era's portrait are asked of the advisor in person: the era named, what it brings, nothing of the years just passed",
+          typeof words === "string" && asked?.role === "greeting" && asked.prompt.includes("Your people has entered a new era: the Medieval era.") && asked.prompt.includes("what the era brings") && asked.prompt.includes("Nothing of the years just passed"), JSON.stringify(asked?.prompt?.slice(0, 200)));
         images.forgetPortrait(seat.civ);
         seat.character.portrait = worn.portrait;
         seat.floor = worn.floor;
