@@ -8,6 +8,14 @@ import type { Refusal } from "./refusals.ts";
 const FILE = resolve(process.env.RULER_STATE_FILE ?? "../data/game/orchestrator.json");
 /** Where a held age's pictures wait for their hour, beside the state */
 export const HELD_DIR = resolve(dirname(FILE), "held");
+/** The rolls as they stood when a court rose (Olle, 2026-11-29): while the years pass, and while an age is held for its hour, the realm has moved on
+ *  but the ruler has not been told. The clerk at the door, /status and /map answer from these, so nothing of the coming letters is told early (the
+ *  clerk read the realm at AD 320 and the held letter itself, ten hours before the letters) */
+export type Rolls = { year: string; briefing?: unknown; will?: string; plan?: string; dispatch?: string };
+const ROLLS = resolve(dirname(FILE), "rolls.json");
+export const rollsKept = (): Record<string, Rolls> => { try { return JSON.parse(readFileSync(ROLLS, "utf8")); } catch { return {}; } };
+export const keepRolls = (rolls: Record<string, Rolls>) => { mkdirSync(dirname(ROLLS), { recursive: true }); writeFileSync(ROLLS, JSON.stringify(rolls)); };
+export const rollsOf = (civ: string): Rolls | undefined => rollsKept()[civ];
 
 export type ChatMessage = { from: "ruler" | "advisor"; text: string; /** an advisor's closing: its question marks are the loose ends' invitations, not a question left open */ closing?: boolean; /** the dispatch that opens an audience */ letter?: boolean };
 

@@ -2244,7 +2244,8 @@ const CASES: Record<string, () => Promise<void>> = {
       const beforeH4 = { sent: sent.length, briefs: briefs.length };
       say("/trade");
       await until(() => sent.length > beforeH4.sent);
-      check("W51 mid-age the clerk answers a brief, from the briefing, and the advisor is not called", briefs.slice(beforeH4.briefs).map((each) => each.role).join() === "clerk" && /from the briefing as it stands: the facts, no counsel - the advisor is governing/.test(briefs[beforeH4.briefs]?.said ?? "")
+      check("W51 mid-age the clerk answers a brief, from the rolls on its desk and with the rulebook alone, and the advisor is not called", briefs.slice(beforeH4.briefs).map((each) => each.role).join() === "clerk" && /from the rolls on your desk: the facts, no counsel - the advisor is governing/.test(briefs[beforeH4.briefs]?.said ?? "")
+        && JSON.stringify(briefs[beforeH4.briefs]?.served) === JSON.stringify(["look_up", "note_for_council"])
         && sent.at(-1) === "Gisela, Keeper of the Rolls\nThe treasury holds 210 gold." && seat.clerkChat?.at(-2)?.text === "/trade", `${JSON.stringify(briefs.slice(beforeH4.briefs))}; ${JSON.stringify(sent.slice(beforeH4.sent))}`);
       state.phase = "audience";
       // B: the advisor dismisses by its own call: no follow-up, the reply and then the dismissal
@@ -2643,11 +2644,30 @@ const CASES: Record<string, () => Promise<void>> = {
           onDisk.held?.at === H(20) && onDisk.held.chapters[0].pictures.length === 1 && existsSync(join(store.HELD_DIR, onDisk.held.letters[0].scene)) && existsSync(join(store.HELD_DIR, onDisk.held.letters[0].painted)) && !onDisk.held.letters[0].marches
           && heldAnnal.held === true && heldChapter.held === true, JSON.stringify(onDisk.held));
         now = H(19, 45);
+        // The rolls as the court rose (Olle, 2026-11-29): while the age is held the clerk, /status and /map know only what the ruler has been told
+        store.keepRolls({ [ours]: { year: "AD 900", briefing: { gold: 111, note: "as the court rose" }, will: "The will as the court rose.", plan: "The plan as the court rose.", dispatch: "The last letter the ruler read." } });
         const beforeH = { order: order.length, seen: seen.length };
         await bots.tick();
         say("What news, then?");
         await until(() => seen.length > beforeH.seen);
         await sleep(300);
+        {
+          const asked = seen[beforeH.seen];
+          check("W51 held age: the clerk has the rolls as the court rose - that year's realm, plan and the last letter read - and the rulebook alone; nothing of the held letter or the realm as it stands now",
+            asked?.role === "clerk" && asked.prompt.includes('The realm as it stood when the court rose, in AD 900:\n{"gold":111,"note":"as the court rose"}') && asked.prompt.includes("The advisor's last dispatch the ruler has read:\nThe last letter the ruler read.")
+            && asked.prompt.includes("The plan as the court rose.") && !asked.prompt.includes("The realm as it stands now") && !/Held story/.test(asked.prompt) && JSON.stringify(asked.served) === JSON.stringify(["look_up", "note_for_council"])
+            && asked.system.includes("What the years since have brought is not in them, and is not yours to tell or to guess at") && !asked.system.includes("the briefing, the options, the log"), JSON.stringify({ served: asked?.served, prompt: asked?.prompt.slice(0, 300) }));
+          check("W51 held age: the clerk's word is kept under the year the court rose in", seat.clerkChat?.at(-1)?.year === "AD 900", JSON.stringify(seat.clerkChat?.at(-1)));
+          const beforeS = sent.length;
+          say("/status");
+          await until(() => sent.length > beforeS);
+          check("W51 held age: /status tells the year the court rose in, not the year the realm has reached", sent[beforeS].startsWith("AD 900. Time is passing.") && sent[beforeS].includes("comes at 20:00"), sent[beforeS]);
+          const round = readFileSync(new URL("../src/round.ts", import.meta.url), "utf8");
+          const index = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+          check("W51 the rolls are kept as the years begin to pass, for a new age and for the ruler of an emergency audience; a map is the realm's kept map only once it is sent",
+            round.includes("if (!pending || (pending.urgent && seat.annals?.at(-1)?.urgent) || !rolls[seat.civ])") && round.includes("keepRolls(rolls);")
+            && index.includes('if (painted) { keepMap(post.seat.civ, painted);') && !/then\(\(png\) => \{ if \(png\) keepMap/.test(index) && index.includes('if (state.phase === "passing") return void (await bot.api.sendMessage(seat.chatId!, "No map to show yet."));'));
+        }
         check("W51 held age: nothing before 20:00, and a word meanwhile is the clerk's, who says the court has risen and the news comes at 20:00",
           order.slice(beforeH.order).every((each) => !/Held story|held chapter/.test(each)) && seen[beforeH.seen]?.role === "clerk" && seen[beforeH.seen].system.includes("the advisor's letter and the chronicle come at 20:00"), JSON.stringify(order.slice(beforeH.order)));
         // A restart while it is held: the recovery does not send its letter or chapter alone, and keeps it for its hour

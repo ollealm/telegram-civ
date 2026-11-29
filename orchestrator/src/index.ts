@@ -13,7 +13,7 @@ import { advisorPortrait, asJpeg, forgetPortrait, keptPortrait, campaignMap, chr
 import { host, type GameState, type RoundResult } from "./host.ts";
 import { dollars } from "./prices.ts";
 import { letterOf, playRound as runRound, turnsAhead } from "./round.ts";
-import { diedPassing, forgetPicture, headed, HELD_DIR, oneLine, persist, recordPicture, remember, state, withNote, type Annal, type Candidate, type HeldAge, type Picture, type Seat } from "./store.ts";
+import { diedPassing, forgetPicture, headed, HELD_DIR, oneLine, persist, rollsOf, recordPicture, remember, state, withNote, type Annal, type Candidate, type HeldAge, type Picture, type Seat } from "./store.ts";
 import { clockTime, closeAt, DEFAULTS, deliveryAt, describePace, dueAfter, fieldsOf, limitsLine, parsePace, remindersAt, settlePace, zone, type Pace } from "./pace.ts";
 
 /** Rival realms played by the game itself, chosen at random; 0 for an all-human world */
@@ -243,13 +243,16 @@ export async function deliverLetter(post: Post) {
   post.seat.floor = undefined; persist(); // a letter opens the court with the advisor speaking
   if (scene) await bot.api.sendPhoto(chatId, new InputFile(scene, "scene.png"), { caption: post.caption }).catch((error) => log(`scene to ${post.seat.civ} failed:`, error.message));
   if (marches) await bot.api.sendPhoto(chatId, new InputFile(marches, "marches.png")).catch((error) => log(`marches to ${post.seat.civ} failed:`, error.message));
-  if (painted) await bot.api.sendPhoto(chatId, new InputFile(painted, "map.png")).catch((error) => log(`map to ${post.seat.civ} failed:`, error.message));
+  // The map is the realm's kept map from the moment its ruler has it, not before: /map while an age is held shows the last one sent
+  if (painted) { keepMap(post.seat.civ, painted); await bot.api.sendPhoto(chatId, new InputFile(painted, "map.png")).catch((error) => log(`map to ${post.seat.civ} failed:`, error.message)); }
 }
 
 /** /map: the realm's last painted map, the one that came with the latest letter; before any letter has had one, a map is painted now. Never our own drawing */
 async function sendMap(bot: Bot, seat: Seat) {
   const kept = keptMap(seat.civ);
   if (kept) return void (await bot.api.sendPhoto(seat.chatId!, new InputFile(kept, "map.png")));
+  // No map is painted of years the ruler has not been told: while they pass, only the last one sent
+  if (state.phase === "passing") return void (await bot.api.sendMessage(seat.chatId!, "No map to show yet."));
   await bot.api.sendMessage(seat.chatId!, "The mapmakers are at work on it, Majesty; it will come in a few minutes.");
   const png = await paintedMap(seat.civ);
   if (!png) return void (await bot.api.sendMessage(seat.chatId!, "The mapmakers could not finish the map this time. Ask again later."));
@@ -571,7 +574,7 @@ async function playRound() {
         const traced = host.map(seat.civ, "campaign", round.fromTurn, round.turn).catch((error) => { log("march map failed:", error.message); return null; });
         // An emergency council's letter gets the map too - the age so far, with the war's first marches on it - unless the game is over
         const painted = !PAINTED_MAPS || /has won/.test(round.stoppedEarly ?? "") ? Promise.resolve(null)
-          : traced.then((png) => { if (!age) log(`${seat.civ}: no age summary came with the letter; plain map painted`); return png && age ? campaignMap(seat.civ, age, png) : paintedMap(seat.civ); }).then((png) => { if (png) keepMap(seat.civ, png); else log(`the painted map for ${seat.civ} failed: no map goes with the letter`); return png; }).catch((error) => { log("campaign map failed:", error.message); return null; });
+          : traced.then((png) => { if (!age) log(`${seat.civ}: no age summary came with the letter; plain map painted`); return png && age ? campaignMap(seat.civ, age, png) : paintedMap(seat.civ); }).then((png) => { if (!png) log(`the painted map for ${seat.civ} failed: no map goes with the letter`); return png; }).catch((error) => { log("campaign map failed:", error.message); return null; });
         // The host's own drawing goes with the letter only when asked for (MARCH_MAP=on): Olle, 2026-11-03, "turn off the bare map, so we only get the generated one"
         const marches = process.env.MARCH_MAP === "on" ? traced : Promise.resolve(null);
         const portrait = eraPortrait(seat).catch((error) => { log(`the era's portrait for ${seat.civ} failed:`, error.message); return null; });
@@ -1088,8 +1091,10 @@ function setUpAdvisor(bot: Bot, index: number) {
         // Anything that sounded like an order went to the council by the clerk's own tool
         // With a clock the clerk knows when the news comes: the held age's hour, or the letters' due time while the years pass or after the court has closed
         const newsAt = away === "passing" ? (state.held ? clockTime(state.held.at) : lettersDue() !== undefined ? clockTime(lettersDue()!) : undefined) : away === "dismissed" && courtClosed() ? clockTime(lettersDue()!) : undefined;
-        const year = (await host.state().catch(() => undefined))?.year;
-        const reply = await whileTyping(bot, chatId, clerkReply(seat(), message, away, show, newsAt));
+        // While the years pass the clerk has the rolls as they stood when the court rose, and its words are of that year
+        const rolls = away === "passing" ? rollsOf(seat().civ) ?? null : undefined;
+        const year = rolls ? rolls.year : rolls === null ? undefined : (await host.state().catch(() => undefined))?.year;
+        const reply = await whileTyping(bot, chatId, clerkReply(seat(), message, away, show, newsAt, rolls));
         (seat().clerkChat ??= []).push({ from: "ruler", text: said, year }, { from: "clerk", text: reply, year });
         if (seat().clerkChat!.length > 12) seat().clerkChat!.splice(0, seat().clerkChat!.length - 12);
         persist();
@@ -1265,7 +1270,8 @@ function setUpAdvisor(bot: Bot, index: number) {
     // The closing time and when the letters come, in clock times (pacing, point 2): here and in the reminder only
     const due = lettersDue();
     const clock = state.held ? ` The news of these years comes at ${clockTime(state.held.at)}.` : due !== undefined ? (state.phase === "passing" ? ` The letters are due at ${clockTime(due)}.` : courtClosed() ? ` The court has closed; the letters arrive at ${clockTime(due)}.` : ` The court closes at ${clockTime(closeAt(pace(), due))}; the letters arrive at ${clockTime(due)}.`) : "";
-    await ctx.reply(`${game.year}. ${state.phase === "passing" ? "Time is passing." : ready.join(", ")}${clock}`);
+    // While the years pass the year told is the one the court rose in: the ruler has not been told the years since
+    await ctx.reply(`${state.phase === "passing" ? rollsOf(seat().civ)?.year ?? game.year : game.year}. ${state.phase === "passing" ? "Time is passing." : ready.join(", ")}${clock}`);
   });
 
   // The record the advisor governs by while the ruler is away - theirs to read, and to correct by saying so in the audience

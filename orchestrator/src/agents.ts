@@ -9,7 +9,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import { host, type AgeSummary, type HostSchema, type PublicEvent, type RoundResult, type Orders } from "./host.ts";
 import { codexTokens, priceSdkCall, priceUsd, sdkTokens, type SdkUsage, type Tokens } from "./prices.ts";
-import { addUsage, captioned, headed, oneLine, persist, recentPictures, state, worldEra, type Picture as PictureRecord, type Seat } from "./store.ts";
+import { addUsage, captioned, headed, oneLine, persist, recentPictures, state, worldEra, type Picture as PictureRecord, type Rolls, type Seat } from "./store.ts";
 import { endLookIn, noteRefusals, refusalsForPrompt } from "./refusals.ts";
 import { runCodex, serveRealm, type CodexReply } from "./codex.ts";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -126,6 +126,8 @@ type Moment = {
   lastWord?: boolean;
   /** A brief the ruler asked for (/cities, /military...): it changes nothing, so it is served the read tools alone */
   brief?: boolean;
+  /** The clerk while the years pass: the rulebook alone - the briefing, the options and the log would tell the years the ruler has not been told */
+  rulebookOnly?: boolean;
 };
 
 const READ_TOOLS = ["get_briefing", "get_options", "look_up", "get_log"];
@@ -445,8 +447,8 @@ function gameTools(seat: Seat, moment: Moment, schema: HostSchema) {
 /** The realm tools of this moment. A sovereign holds no court, so it has none to dismiss; nor does an advisor answering the ruler's first word
  *  while the road and the matters wait: only the ruler's own /onward closes that audience. That reply tells what the advisor will do, and its
  *  orders wait too - for the ruler's next word, or the pass their /onward brings - unless the /onward came with the word */
-export const servedTools = (seat: Seat, { canRecordWill = false, readOnly = false, sideTools = [], audience = false, lastWord = false, brief = false }: Moment) =>
-  brief ? [...READ_TOOLS] : [...READ_TOOLS, ...(readOnly ? [] : [...(audience && firstWordWaits(seat) && !lastWord ? [] : ["set_orders"]), "update_plan", ...(canRecordWill ? ["record_rulers_will", ...(seat.kind === "agent" || firstWordWaits(seat) || !onwardOffered(seat) ? [] : ["dismiss_court"])] : [])]), ...sideTools];
+export const servedTools = (seat: Seat, { canRecordWill = false, readOnly = false, sideTools = [], audience = false, lastWord = false, brief = false, rulebookOnly = false }: Moment) =>
+  rulebookOnly ? ["look_up", ...sideTools] : brief ? [...READ_TOOLS] : [...READ_TOOLS, ...(readOnly ? [] : [...(audience && firstWordWaits(seat) && !lastWord ? [] : ["set_orders"]), "update_plan", ...(canRecordWill ? ["record_rulers_will", ...(seat.kind === "agent" || firstWordWaits(seat) || !onwardOffered(seat) ? [] : ["dismiss_court"])] : [])]), ...sideTools];
 
 /** The road and the matters the letter kept back still wait: the reply now due answers the ruler's first word */
 const firstWordWaits = (seat: Seat) => !!(seat.road || seat.agenda?.length);
@@ -708,7 +710,7 @@ export const BRIEF_LENS = {
 } as const;
 export type BriefCommand = keyof typeof BRIEF_LENS;
 /** What the clerk is asked when a brief is wanted while the advisor is away (mid-age, or a risen court) */
-export const clerkBrief = (command: BriefCommand) => `The ruler asks you for a brief on ${BRIEF_LENS[command]}, from the briefing as it stands: the facts, no counsel - the advisor is governing and brings its read at the next audience.`;
+export const clerkBrief = (command: BriefCommand) => `The ruler asks you for a brief on ${BRIEF_LENS[command]}, from the rolls on your desk: the facts, no counsel - the advisor is governing and brings its read at the next audience.`;
 
 /** A brief in an audience: read-only, never the ruler's first word - the road, the matters and owed orders stay as they wait. Never a sovereign's */
 export const advisorBrief = async (seat: Seat, command: BriefCommand, turnsPerRound: number) => {
@@ -897,7 +899,9 @@ export const HOUSE_RULES = `HOW THIS COURT WORKS
 /** away: why the advisor is not answering - the clocks are running, or this ruler has dismissed their court and waits for the others */
 /** newsAt (pacing, 2026-11-27): with a clock, the clock time the coming letters arrive - while the years pass out of sight or the age is held, and after
  *  the court has closed, when it does not reopen before them */
-export const clerkReply = async (seat: Seat, message: string, away: "passing" | "dismissed" | undefined, onText?: (soFar: string) => void, newsAt?: string) =>
+/** rolls: while the years pass (away "passing"), the rolls as they stood when the court rose - or null when none were kept; the clerk then has those
+ *  and the rulebook, and nothing of the years since */
+export const clerkReply = async (seat: Seat, message: string, away: "passing" | "dismissed" | undefined, onText?: (soFar: string) => void, newsAt?: string, rolls?: Rolls | null) =>
   run(
     "clerk",
     CLERK_MODEL,
@@ -907,11 +911,13 @@ You are patient, exact and thorough, dry rather than warm, and quietly proud of 
 Strategy is not your office. If the ruler asks what they should do, you may think aloud a little - you are not forbidden - but you would rather point at what the record shows and say that the advisor is the one to weigh it; you know your own judgement in such matters is that of a clerk. If the ruler gives you something that sounds like an order or a wish for the realm, you cannot act on it; say you will see it reaches the council, and you do (it is noted for the advisor's next dispatch).
 ${away === "passing" && newsAt ? `The court has risen and the years of this age pass out of sight: the advisor's letter and the chronicle come at ${newsAt}. Until then you are the one at the door - a window to keep the ruler company and answer what they want to know.` : away === "dismissed" && newsAt ? `The court has closed for this age: the letters of the coming years arrive at ${newsAt}, and it does not reopen before them. You are the one at the door meanwhile.` : away === "passing" ? "The clocks are running: the advisor is governing between audiences and will report when the age is done. Until then you are the one at the door - a window to keep the ruler company and answer what they want to know." : away === "dismissed" ? `The ruler has dismissed their court and time waits only for the other rulers to do the same; the advisor has withdrawn and the court does not reopen before the letters of the coming years. You are the one at the door meanwhile.` : "The court is in session and the ruler has called you to the desk: you hold the floor, and every word of theirs comes to you until they call the advisor back (with /advisor, or by name - the tap under your replies does it). Answer each thing they put to you; do not send them back to the advisor unless the matter is truly the advisor's to decide."}
 Begin every reply with your name and station on a line of their own ("${seat.clerk?.name ?? "The clerk"}, ${seat.clerk?.title ?? "keeper of the rolls"}"), so the ruler always knows who is speaking; the first time, add a sentence of who you are.${newsAt && away ? ` Every reply - not only the first - says in a few words, right after the name line, that the court has risen and the news comes at ${newsAt}; the ruler may have forgotten, and must not take you for the advisor.` : away === "passing" ? ` Every reply while the clocks are running - not only the first - says in a few words, right after the name line, that ${seat.character?.name ?? "the advisor"} is away governing and will report when the age is done; the ruler may have forgotten, and must not take you for the advisor.` : away === "dismissed" ? ` Every reply while the court stands risen says in a few words, right after the name line, that the court has risen and ${seat.character?.name ?? "the advisor"} waits on the other rulers.` : ""} Only if they gave an order or a wish for the realm ("make peace with X", "build walls everywhere"), pass it on with note_for_council, restated in their words. A question - even "should we attack?" - is not an order: nothing to pass on then.
-Use the tools freely to look things up before you answer (the rulebook by name, the briefing, the options, the log); do not guess at a fact you can check. Keep answers short: under 120 words unless a list is asked for, and then the list and one sentence. Write figures as numerals, like 13,159. ${characterRule()}${state.workshop && away ? " While the advisor is away, an out-of-character word reaches you only if it names you or the clerk; any other goes to the model behind the advisor." : ""} ${TELEGRAM_STYLE}
+${rolls === undefined ? "Use the tools freely to look things up before you answer (the rulebook by name, the briefing, the options, the log); do not guess at a fact you can check." : "The rolls on your desk are as they stood when the court rose. What the years since have brought is not in them, and is not yours to tell or to guess at: it comes with the letters, and a question about it gets that answer. The rulebook is open to you by name (look_up); do not guess at a fact you can check there or in the rolls."} Keep answers short: under 120 words unless a list is asked for, and then the list and one sentence. Write figures as numerals, like 13,159. ${characterRule()}${state.workshop && away ? " While the advisor is away, an out-of-character word reaches you only if it names you or the clerk; any other goes to the model behind the advisor." : ""} ${TELEGRAM_STYLE}
 
 ${HOUSE_RULES}`,
-    `The ruler's recorded wishes (the advisor's record):\n${seat.will || "(nothing recorded yet)"}\n\nThe advisor's operating plan:\n${seat.plan || "(none)"}\n\nThe advisor's last dispatch:\n${(seat.annals ?? []).at(-1)?.story ?? "(none yet)"}\n\nThe realm as it stands now:\n${JSON.stringify(await host.briefing(seat.civ).catch(() => "(unavailable - use get_briefing)"))}\n\nThe talk so far with the clerk, each word under the year it was said in (what you said then was said of that year):\n${(seat.clerkChat ?? []).map((entry) => `${entry.year ? `[${entry.year}] ` : ""}${entry.from === "ruler" ? "Ruler" : "You"}: ${entry.text}`).join("\n\n") || "(this is the ruler's first word to you)"}\n\nThe ruler now says:\n${message}`,
-    { seat, readOnly: true, sideTools: ["note_for_council"], onText },
+    `${rolls === undefined
+      ? `The ruler's recorded wishes (the advisor's record):\n${seat.will || "(nothing recorded yet)"}\n\nThe advisor's operating plan:\n${seat.plan || "(none)"}\n\nThe advisor's last dispatch:\n${(seat.annals ?? []).at(-1)?.story ?? "(none yet)"}\n\nThe realm as it stands now:\n${JSON.stringify(await host.briefing(seat.civ).catch(() => "(unavailable - use get_briefing)"))}`
+      : `The ruler's recorded wishes (the advisor's record):\n${rolls?.will || "(nothing recorded yet)"}\n\nThe advisor's operating plan, as the court rose:\n${rolls?.plan || "(none)"}\n\nThe advisor's last dispatch the ruler has read:\n${rolls?.dispatch ?? "(none yet)"}\n\nThe realm as it stood when the court rose${rolls ? `, in ${rolls.year}` : ""}:\n${rolls?.briefing ? JSON.stringify(rolls.briefing) : "(the rolls of the realm are with the advisor until the letters come)"}`}\n\nThe talk so far with the clerk, each word under the year it was said in (what you said then was said of that year):\n${(seat.clerkChat ?? []).map((entry) => `${entry.year ? `[${entry.year}] ` : ""}${entry.from === "ruler" ? "Ruler" : "You"}: ${entry.text}`).join("\n\n") || "(this is the ruler's first word to you)"}\n\nThe ruler now says:\n${message}`,
+    { seat, readOnly: true, rulebookOnly: rolls !== undefined, sideTools: ["note_for_council"], onText },
   );
 
 /** The workshop's aside (2026-11-08, data/briefs/ooc-aside-2026-11-08.md): with the workshop door open, a ruler's word that opens out of character reaches the

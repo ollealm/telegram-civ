@@ -3,7 +3,7 @@
 
 import { advisorReport, advisorUrgent, governPass, heraldNewspaper, type Dispatch } from "./agents.ts";
 import { host, type RoundResult } from "./host.ts";
-import { eraRank, persist, remember, state, type Seat } from "./store.ts";
+import { eraRank, keepRolls, persist, remember, rollsKept, state, type Seat } from "./store.ts";
 
 const TURNS_PER_ROUND = Number(process.env.TURNS_PER_ROUND ?? 12);
 const EARLY_ROUND_TURNS = Number(process.env.EARLY_ROUND_TURNS ?? 24);
@@ -94,6 +94,13 @@ export async function playRound(allSeats: Seat[], io: RoundIO): Promise<RoundRes
     if (state.ageStarts?.at(-1) !== fromTurn) (state.ageStarts ??= []).push(fromTurn); // an age resumed after a stop is the same age
     const progress: NonNullable<typeof state.pendingRound> = (state.pendingRound = { fromTurn, fromYear: pending?.fromYear ?? opening.year, untilTurn, publicEvents: pending?.publicEvents ?? [], notes: Object.fromEntries(notes), proclaimed });
     persist();
+    // Each court's rolls as its ruler leaves them (store.Rolls): kept as the years begin to pass, and again for a ruler who has just held an emergency
+    // audience. An age resumed after a restart keeps the ones it has: its ruler has been told nothing since
+    const rolls = rollsKept();
+    for (const seat of seats.filter((each) => each.kind !== "agent"))
+      if (!pending || (pending.urgent && seat.annals?.at(-1)?.urgent) || !rolls[seat.civ])
+        rolls[seat.civ] = { year: opening.year, briefing: await host.briefing(seat.civ).catch(() => undefined), will: seat.will, plan: seat.plan, dispatch: seat.annals?.at(-1)?.story };
+    keepRolls(rolls);
     io.log(pending ? `Round resuming at turn ${opening.turn}, ${untilTurn - opening.turn} turns left` : `Round starting at turn ${fromTurn}, ${length} turns`);
     let round: RoundResult | undefined;
     let carried = progress.publicEvents;
