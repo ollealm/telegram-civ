@@ -1174,8 +1174,10 @@ const wholeWord = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replac
 const asPlace = (name: string) => new RegExp(`\\b(?:in|of|at|to|from|on|near|before|took|captured|razed|founded|sacked|besieged|liberated) ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u");
 
 /** The cities the Chronicler may send as the postcard: every living great power's cities named as a whole word in three public events or more, most named
- *  first, six at most. A city pictured before may be pictured again in a later era: its earlier postcard goes to the painter. The judgement is the Chronicler's */
-export const placeCandidates = async (): Promise<PlaceCandidate[]> => {
+ *  first, six at most. A city pictured before may be pictured again in a later era: its earlier postcard goes to the painter. The judgement is the Chronicler's.
+ *  last: the city of the last postcard is never a candidate, nor any city of its people while another people has one to show - left to itself the Chronicler
+ *  sent the wonder-crowded Attila's Court three eras running (AD 320, 960, 1655), so the postcards go round the world by rule */
+export const placeCandidates = async (last?: { city: string; civ?: string }): Promise<PlaceCandidate[]> => {
   const [game, events] = await Promise.all([host.state(), host.events()]);
   const peoples = new Set(game.majorCivs.map((each) => each.civ));
   const found: PlaceCandidate[] = [];
@@ -1186,8 +1188,13 @@ export const placeCandidates = async (): Promise<PlaceCandidate[]> => {
     if (about.length < 3) continue;
     found.push({ name: city.name, civ, era, events: about, wonders: (state.paintedWonders ?? []).filter((kept) => kept.place === city.name).map(({ wonder, year, description }) => ({ wonder, year, description })) });
   }
-  return found.sort((a, b) => b.events.length - a.events.length).slice(0, 6);
+  const lastPeople = last && (last.civ ?? found.find((each) => each.name === last.city)?.civ);
+  const others = found.filter((each) => each.name !== last?.city);
+  const abroad = others.filter((each) => each.civ !== lastPeople);
+  return (abroad.length ? abroad : others).sort((a, b) => b.events.length - a.events.length).slice(0, 6);
 };
+/** The last postcard's city and people; for a game from before they were kept, the city whose postcard was kept last */
+const lastPostcard = () => state.lastPostcard ?? (Object.keys(state.postcards ?? {}).at(-1) ? { city: Object.keys(state.postcards!).at(-1)! } : undefined);
 
 /** Each candidate as the writer reads it: what happened there, its wonders as they were painted, its owner's age now */
 export const placeBlock = (place: PlaceCandidate, year: string) =>
@@ -1209,17 +1216,18 @@ why - one line for the chancery's log: the place and why, or why none.`,
 
 /** An entry into this era in an event's text ("France entered the Industrial era", with or without its learning) */
 const entersEra = (era: string) => new RegExp(`^.+? entered the ${era.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: with the learning of .+?)?\\.?$`);
-/** The postcard of the world era: asked in the first round of a world era that has had none - the round in which a power first entered it - never in the
- *  victory's age; none when no city qualifies. The world's era is the furthest any living power has reached. The picture carries the wonders its description
+/** The postcard of the world era: asked in a round after the one in which a power first entered it (Olle, 2026-11-30: that round has the new era's own
+ *  pictures; a little late is nicer), once an era, never in the victory's age; none when no city qualifies. An era the world has left before its postcard
+ *  came has none. The world's era is the furthest any living power has reached. The picture carries the wonders its description
  *  names, in the order it names them, so their kept pictures and the city's last postcard go to the painter (images.ts placeReferences) */
-export const placePictures = async (round: RoundResult, painting: string[], log: (...args: unknown[]) => void = () => {}): Promise<(PictureRecord & { note: string; wonders: string[]; city: string; era: string })[]> => {
+export const placePictures = async (round: RoundResult, painting: string[], log: (...args: unknown[]) => void = () => {}): Promise<(PictureRecord & { note: string; wonders: string[]; city: string; civ: string; era: string })[]> => {
   if (/has won/.test(round.stoppedEarly ?? "")) return [];
   const [game, events] = await Promise.all([host.state(), host.events()]).catch((error) => { log("the postcard of the era failed:", (error as Error).message); return [undefined, []] as const; });
   const era = game && worldEra(game.majorCivs);
   if (!era || state.postcardEra === era) return [];
   const first = events.find((event) => entersEra(era).test(event.text));
-  if (!first || first.turn <= round.fromTurn) return [];
-  const candidates = await placeCandidates().catch((error) => { log("the postcard of the era failed:", (error as Error).message); return []; });
+  if (!first || first.turn > round.fromTurn) return [];
+  const candidates = await placeCandidates(lastPostcard()).catch((error) => { log("the postcard of the era failed:", (error as Error).message); return []; });
   if (!candidates.length) return [];
   const answer = await choosePlace(candidates, round.year, painting).catch((error) => { log("the postcard of the era failed:", (error as Error).message); return null; });
   if (!answer) return [];
@@ -1233,7 +1241,7 @@ export const placePictures = async (round: RoundResult, painting: string[], log:
 export const postcardRecord = (place: PlaceCandidate, picture: z.infer<typeof Postcard>, turn: number, year: string, era: string) => {
   const description = picture.description.toLowerCase();
   const shown = place.wonders.filter((each) => description.includes(each.wonder.toLowerCase())).sort((a, b) => description.indexOf(a.wonder.toLowerCase()) - description.indexOf(b.wonder.toLowerCase())).map((each) => each.wonder);
-  return { ...dated({ turn, for: "chronicle", note: "", caption: captioned(postcardHeading(picture.made, place.name, year), picture.caption), description: picture.description, year: picture.year }, year), wonders: shown, city: place.name, era };
+  return { ...dated({ turn, for: "chronicle", note: "", caption: captioned(postcardHeading(picture.made, place.name, year), picture.caption), description: picture.description, year: picture.year }, year), wonders: shown, city: place.name, civ: place.civ, era };
 };
 
 /** A people's entry into a new era always gets its picture - once; the Chronicler chooses the instant from what that people has lately done */

@@ -1005,8 +1005,9 @@ const CASES: Record<string, () => Promise<void>> = {
     const top = candidates[0];
     state.paintedWonders = [{ wonder: "Colossus", civ: top.civ, place: top.name, year: "AD 90", description: "Oil painting. The Colossus at its harbour." },
       { wonder: "Petra", civ: top.civ, place: top.name, year: "AD 95", description: "Oil painting. Petra in its gorge." }];
-    // The postcard (2026-11-27, data/briefs/place-postcards-2026-11-27.md): once in a world era, the furthest any living power has reached, asked in the round
-    // a power first entered it. The case raises the top city's people to the Information era, its entry inside the round, on the real host's events
+    // The postcard (2026-11-27, data/briefs/place-postcards-2026-11-27.md): once in a world era, the furthest any living power has reached, asked in a round
+    // after the one a power first entered it in (2026-11-30). The case raises the top city's people to the Information era, its entry before the round
+    // began, on the real host's events
     const calls: { systemPrompt: string; prompt: string; outputSchema?: unknown }[] = [];
     let choice: string | null = top.name;
     let scene: Record<string, string> = { caption: "Every ship that sails in passes under the giant, put up after the harbour burned.", description: "1950s real-photo postcard from the headland. Petra cut in the cliff behind, the colossus over the harbour.", year: "AD 1955", made: "postcard" };
@@ -1015,7 +1016,7 @@ const CASES: Record<string, () => Promise<void>> = {
     const round = { fromTurn: game.turn - 12, turn: game.turn, fromYear: "AD 1", year: game.year, publicEvents: [], rankings: [] } as any;
     const { host: api } = await import("../src/host.ts");
     const real = { state: api.state, events: api.events };
-    let entryTurn = game.turn;
+    let entryTurn = round.fromTurn;
     api.state = async () => { const now = await real.state(); return { ...now, majorCivs: now.majorCivs.map((each) => (each.civ === top.civ ? { ...each, era: "Information era" } : each)) }; };
     api.events = async () => [...(await real.events()), { turn: entryTurn, year: game.year, text: `${top.civ} entered the Information era with the learning of Computers.` }];
     const asks = async (at = round) => { const before = calls.length; const made = await agents.placePictures(at, [], (...args) => logged.push(args.join(" "))); return { made, asked: calls.length > before }; };
@@ -1048,10 +1049,26 @@ const CASES: Record<string, () => Promise<void>> = {
       state.postcardEra = "Information era";
       check("W50 one postcard per world era: an era that has had one is not asked again", !(await asks()).asked);
       state.postcardEra = "Atomic era";
-      entryTurn = round.fromTurn;
-      check("W50 not the era's first round: the first entry into the world era before this round, no ask", !(await asks()).asked);
       entryTurn = game.turn;
-      check("W50 the first round of a world era that has had none: asked", (await asks()).asked);
+      check("W50 not in the era's first round: the world entered the era inside this round, which has the new era's own pictures - no ask", !(await asks()).asked);
+      entryTurn = round.fromTurn;
+      check("W50 a round after the one the world entered the era in, and no postcard of it yet: asked - and an era the world left before its postcard came is never asked for, the ask being for the world's era alone",
+        (await asks()).asked && readFileSync("src/agents.ts", "utf8").includes("const era = game && worldEra(game.majorCivs);\n  if (!era || state.postcardEra === era) return [];"));
+      // The postcards go round the world (2026-11-30): never the last one's city, nor its people while another people has a city to show
+      {
+        const all = await agents.placeCandidates();
+        const after = await agents.placeCandidates({ city: top.name, civ: top.civ });
+        const abroad = all.some((place) => place.civ !== top.civ);
+        check("W50 after a postcard the next is of another city, and of another people where one has a city to show; with none, the same people's other cities",
+          after.every((place) => place.name !== top.name) && (abroad ? after.length > 0 && after.every((place) => place.civ !== top.civ) : after.every((place) => place.civ === top.civ))
+          && (await agents.placeCandidates({ city: top.name })).every((place) => place.civ !== top.civ || !abroad), after.map((place) => `${place.name} (${place.civ})`).join(", "));
+        state.lastPostcard = { city: top.name, civ: top.civ };
+        const before = calls.length;
+        await asks();
+        const told = calls.slice(before).at(-1)?.prompt ?? "";
+        check("W50 the Chronicler is given no block for the last postcard's city", !!told && !told.includes(`${top.name}, a city of ${top.civ}, as the years up to`), told.slice(0, 200));
+        state.lastPostcard = undefined;
+      }
       api.state = async () => { const now = await real.state(); return { ...now, majorCivs: now.majorCivs.map((each) => ({ ...each, era: "Ancient era" })) }; };
       check("W50 a world era no power entered by an event (the Ancient) is never asked", !(await asks()).asked);
       api.state = async () => { const now = await real.state(); return { ...now, majorCivs: now.majorCivs.map((each) => (each.civ === top.civ ? { ...each, era: "Information era" } : each)) }; };
@@ -1078,7 +1095,7 @@ const CASES: Record<string, () => Promise<void>> = {
     const index = readFileSync("src/index.ts", "utf8");
     check("W50 the round paints a postcard with placeReferences and the city's kept year, keeps it as the city's last and the era's, and a new world forgets them",
       index.includes("picture.city ? placeReferences(picture.city, picture.wonders ?? [], state.postcards?.[picture.city])") && /keepPostcard\(card\.city, png\);\n\s*\(state\.postcards \?\?= \{\}\)\[card\.city\] = card\.year;\n\s*state\.postcardEra = card\.era;/.test(index)
-      && index.includes("state.postcards = {}; state.postcardEra = undefined; forgetPostcards();"), "index.ts");
+      && index.includes("state.postcards = {}; state.postcardEra = undefined; forgetPostcards();") && index.includes("state.lastPostcard = { city: card.city, civ: card.civ };") && index.includes("state.lastPostcard = undefined;"), "index.ts");
     check("W50 the painted prompt without attachments is unchanged", images.picturePrompt({ description: "A scene.", year: "AD 100" }) === "A scene.\n\nThe year is AD 100. No text or lettering. No real people.");
     const one = images.picturePrompt({ description: "Oil painting, a bird's-eye view. The place.", year: "AD 100" }, ["Colossus"]);
     check("W50 one wonder attached: the singular line, the medium lowercased", one === "Oil painting, a bird's-eye view. The place.\n\nThe attached picture shows the Colossus as first painted. Take only how it looks, not the style: this picture is oil painting, a bird's-eye view.\n\nThe year is AD 100. No text or lettering. No real people.", one);

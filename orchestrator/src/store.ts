@@ -172,6 +172,8 @@ export type State = {
   paintedWonders?: { wonder: string; civ: string; place?: string; year: string; description: string }[];
   /** The world era of the last city postcard: one per world era (place-postcards, 2026-11-27) */
   postcardEra?: string;
+  /** The city of the last postcard and its people (Olle, 2026-11-30): the next one is of another city, and of another people where one has a city to show */
+  lastPostcard?: { city: string; civ: string };
   /** Each city's last postcard, by city: the year it shows. Its picture is kept beside the wonders' and goes along when the city is painted again */
   postcards?: Record<string, string>;
   /** The age being played, kept on disk as it goes: after urgent news (urgent) the rest of it is played once the councils have risen; after a restart, the rest of it is played on.

@@ -622,6 +622,7 @@ async function playRound() {
           keepPostcard(card.city, png);
           (state.postcards ??= {})[card.city] = card.year;
           state.postcardEra = card.era;
+          state.lastPostcard = { city: card.city, civ: card.civ };
         }
         persist();
         const first = painted.filter((entry) => entry.png && victory.includes(entry.picture));
@@ -1485,6 +1486,7 @@ function setUpAdvisor(bot: Bot, index: number) {
       state.pictures = []; // the last world's paintings must not steer this one's
       state.paintedWonders = []; forgetWonderPictures(); forgetMaps(); // nor its wonders stand in this one's cities, nor its maps hang here
       state.postcards = {}; state.postcardEra = undefined; forgetPostcards(); // nor its cities' postcards go to the painter
+      state.lastPostcard = undefined;
       // The pace chosen, the quick start counted from the world's first court; nothing of the last world's clock or held age
       state.pace = draft.pace ?? { kind: "none" }; state.paceNext = undefined; state.quickLeft = draft.pace?.kind === "none" ? 0 : draft.quick ?? 0;
       state.clock = undefined; state.held = undefined; rmSync(HELD_DIR, { recursive: true, force: true }); armClock();
